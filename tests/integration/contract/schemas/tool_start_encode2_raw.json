@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_start_encode2_raw",
+  "$comment": "Returns the same dict shape as transcode_video — the two tools are deliberately interchangeable from the agent's point of view (transcode_video composes the query, start_encode2_raw forwards a pre-built one). Keep this in sync with tool_transcode_video.json.",
+  "type": "object",
+  "required": ["task_token"],
+  "properties": {
+    "task_token": { "type": "string", "minLength": 8 },
+    "status_url": { "type": ["string", "null"] },
+    "upload_url": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

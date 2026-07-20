@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_fetch_qencode_doc",
+  "$comment": "Two valid response shapes: success ({uri, mime_type, title, content}) and unknown-URI ({error, available_uris}). oneOf catches handlers that return half-success / half-error dicts by mistake — those would match neither branch.",
+  "type": "object",
+  "oneOf": [
+    {
+      "required": ["uri", "content", "mime_type"],
+      "properties": {
+        "uri": { "type": "string", "pattern": "^qencode://" },
+        "mime_type": { "type": "string", "enum": ["text/markdown", "application/json"] },
+        "title": { "type": "string" },
+        "content": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": true
+    },
+    {
+      "required": ["error", "available_uris"],
+      "properties": {
+        "error": { "type": "string" },
+        "available_uris": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^qencode://" }
+        }
+      },
+      "additionalProperties": true
+    }
+  ]
+}

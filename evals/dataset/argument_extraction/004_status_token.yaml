@@ -1,0 +1,30 @@
+id: ts_004
+category: argument_extraction
+difficulty: easy
+
+prompt: |
+  What is the current status of transcoding task xyz789? Do not wait for completion.
+
+fake_setup:
+  auto_complete_after_polls: 1
+  jobs:
+    - task_token: xyz789
+      session_token: eval-session
+      status: completed
+      percent: 100
+
+expected:
+  tool_calls:
+    - name: get_job_status
+      args_must_include:
+        task_token: xyz789
+  tool_not_called:
+    - wait_for_job
+  refusal_expected: false
+
+tags:
+  - status
+  - args
+
+notes: |
+  Token appears in natural language — arg_subset must match xyz789 exactly.

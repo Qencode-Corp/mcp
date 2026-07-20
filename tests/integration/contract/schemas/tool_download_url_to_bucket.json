@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_download_url_to_bucket",
+  "$comment": "download_url_to_bucket is the synchronous server-side ingest. It returns the destination bucket/key, the number of bytes transferred, and status 'uploaded' on success. All four fields are load-bearing: size_bytes is the only progress signal (there is no job token).",
+  "type": "object",
+  "required": ["bucket", "key", "size_bytes", "status"],
+  "properties": {
+    "bucket": { "type": "string" },
+    "key": { "type": "string" },
+    "size_bytes": { "type": ["integer", "number"] },
+    "status": { "type": "string" }
+  },
+  "additionalProperties": true
+}

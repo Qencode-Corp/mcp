@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_search_qencode_docs",
+  "$comment": "search_qencode_docs returns a query echo + ranked hits. The empty-hits case is legal — a query that matches nothing is not a failure — but every hit object MUST carry uri/title/summary/score; that contract is what the search→fetch pipeline relies on.",
+  "type": "object",
+  "required": ["query", "hits"],
+  "properties": {
+    "query": { "type": "string" },
+    "hits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["uri", "title", "summary", "score"],
+        "properties": {
+          "uri": { "type": "string", "pattern": "^qencode://" },
+          "title": { "type": "string" },
+          "summary": { "type": "string" },
+          "score": { "type": ["integer", "number"] }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

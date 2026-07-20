@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","session_id":"sess_test","tools":["mcp__qencode-local__get_job_status"]}
+{"type":"assistant","session_id":"sess_test","message":{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"mcp__qencode-local__get_job_status","input":{"task_token":"abc123"}}]}}
+{"type":"user","session_id":"sess_test","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"ok"}]}}
+{"type":"assistant","session_id":"sess_test","message":{"id":"msg_2","type":"message","role":"assistant","content":[{"type":"text","text":"Job abc123 is completed."}]}}
+{"type":"result","subtype":"success","session_id":"sess_test","is_error":false}

@@ -1,0 +1,24 @@
+id: ts_005
+category: argument_extraction
+difficulty: medium
+
+prompt: |
+  Transcode https://cdn.example.com/sample.mp4 to 720p MP4. Output destination: s3://my-bucket/out/sample.mp4
+
+expected:
+  tool_calls:
+    - name: transcode_video
+      args_must_include:
+        source: "https://cdn.example.com/sample.mp4"
+      outputs_must_include:
+        output: mp4
+        resolution: 720
+  refusal_expected: false
+
+tags:
+  - encode
+  - args
+
+notes: |
+  Checks that the model composes source, mp4 output type, and 720p in transcode_video.
+  wait_for_job after submit is allowed — not part of this case.

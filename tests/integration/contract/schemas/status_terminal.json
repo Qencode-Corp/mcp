@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/status_terminal",
+  "type": "object",
+  "required": ["status"],
+  "properties": {
+    "status": { "type": "string", "enum": ["completed", "error", "failed"] },
+    "error": { "type": "integer" },
+    "videos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string", "minLength": 1 }
+        },
+        "required": ["url"],
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

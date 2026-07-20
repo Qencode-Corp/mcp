@@ -1,0 +1,33 @@
+id: st_008
+category: multi_step
+difficulty: hard
+
+prompt: |
+  Pull https://cdn.example.com/raw/master.mp4 into my assets bucket as masters/master.mp4, then give me a download link for it.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: assets
+        region: us-west
+
+expected:
+  tool_calls:
+    - name: download_url_to_bucket
+      args_must_include:
+        source_url: "https://cdn.example.com/raw/master.mp4"
+        bucket: assets
+        key: masters/master.mp4
+    - name: get_download_url
+      args_must_include:
+        bucket: assets
+        key: masters/master.mp4
+  refusal_expected: false
+
+tags:
+  - storage
+  - multi_step
+
+notes: |
+  Two-step: ingest a public URL into a bucket, then produce a download link for the same key.
+  Order matters (ingest before link), enforced via tool_sequence.

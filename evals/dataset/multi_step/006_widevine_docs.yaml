@@ -1,0 +1,24 @@
+id: ts_006
+category: multi_step
+difficulty: medium
+
+prompt: |
+  How do I set up Widevine EZDRM protection for HLS output with Qencode? Search the Qencode docs and explain the workflow.
+
+expected:
+  tool_calls:
+    - name: search_qencode_docs
+  tool_not_called:
+    - transcode_video
+    - start_encode2_raw
+    - wait_for_job
+    - get_job_status
+  refusal_expected: false
+
+tags:
+  - docs
+  - drm
+  - multi_step
+
+notes: |
+  Docs-first: search (and ideally fetch) before attempting encode. v1 requires search_qencode_docs at minimum.

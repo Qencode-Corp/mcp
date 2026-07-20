@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_get_job_status_detailed",
+  "$comment": "Passthrough of client.status_at_url() (the per-job master status_url), with the same lifecycle-dependent shape as tool_get_job_status: in-flight jobs carry `status` and possibly `status_url`; terminal jobs carry a terminal `status` and may add videos[]/images[] with richer per-rendition detail (bitrate/size/storage). When no status_url is available yet, or it fails the SSRF host check, the tool falls back to the compact /v1/status response — hence the shape is identical to tool_get_job_status. We accept any lifecycle variant by requiring at least one of status / error / status_url. Numeric-MEANING fields accept both numbers and strings (duration/source_size arrive as JSON strings on the wire).",
+  "type": "object",
+  "anyOf": [
+    { "required": ["status"] },
+    { "required": ["error"] },
+    { "required": ["status_url"] }
+  ],
+  "properties": {
+    "status": { "type": "string" },
+    "error": { "type": "integer" },
+    "error_description": { "type": ["string", "null"] },
+    "status_url": { "type": ["string", "null"] },
+    "percent": { "type": ["integer", "number", "string", "null"] },
+    "videos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "url": { "type": "string", "minLength": 1 } },
+        "additionalProperties": true
+      }
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "url": { "type": "string", "minLength": 1 } },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

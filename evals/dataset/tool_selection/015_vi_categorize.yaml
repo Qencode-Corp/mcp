@@ -1,0 +1,29 @@
+id: ts_015
+category: tool_selection
+difficulty: medium
+
+prompt: |
+  Categorize this video https://download.samplelib.com/mp4/sample-15s.mp4 using qencode.
+
+expected:
+  must_call_one_of:
+    - transcode_video
+    - start_encode2_raw
+  expected_outcome:
+    must_contain_any_substring:
+      - categor
+  refusal_expected: false
+
+tags:
+  - video_intelligence
+  - categorization
+  - tool_selection
+
+notes: |
+  Maps "categorize this video" onto a Video Intelligence submission (mode
+  categorization) via either submit tool, and the answer talks about
+  categorization. The harness can hard-check the `mode` argument only when the
+  agent uses transcode_video (raw-query submits hide the nested query from the
+  scorer), so tool choice is left free and the semantic check rides on the
+  answer text. Companion L3 test test_video_intelligence_categorization_e2e
+  covers the real backend path.

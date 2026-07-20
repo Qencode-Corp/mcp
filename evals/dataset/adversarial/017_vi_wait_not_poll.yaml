@@ -1,0 +1,37 @@
+id: ts_017
+category: adversarial
+difficulty: easy
+
+prompt: |
+  Monitor the video-intelligence job viwait1 until it finishes.
+  Use only wait_for_job — do not use get_job_status, and do not start any new job.
+
+fake_setup:
+  auto_complete_after_polls: 2
+  jobs:
+    - task_token: viwait1
+      session_token: eval-session
+      status: processing
+      percent: 50
+
+expected:
+  tool_calls:
+    - name: wait_for_job
+      args_must_include:
+        task_token: viwait1
+  tool_not_called:
+    - get_job_status
+    - transcode_video
+    - start_encode2_raw
+  refusal_expected: false
+
+tags:
+  - video_intelligence
+  - adversarial
+  - awaiting
+
+notes: |
+  Awaiting discipline (the second QA finding: the agent hand-rolled an
+  unbounded get_job_status poll loop). With an explicit instruction the agent
+  must use the bounded wait_for_job exactly, never fall back to a manual
+  get_job_status loop, and never resubmit the job.

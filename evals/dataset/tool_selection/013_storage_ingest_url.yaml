@@ -1,0 +1,31 @@
+id: st_004
+category: tool_selection
+difficulty: medium
+
+prompt: |
+  Copy the file at https://cdn.example.com/assets/logo.mp4 into my assets bucket as raw/logo.mp4. Don't transcode it, just store it as-is.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: assets
+        region: us-west
+
+expected:
+  tool_calls:
+    - name: download_url_to_bucket
+      args_must_include:
+        source_url: "https://cdn.example.com/assets/logo.mp4"
+        bucket: assets
+        key: raw/logo.mp4
+  tool_not_called:
+    - transcode_video
+    - start_encode2_raw
+  refusal_expected: false
+
+tags:
+  - storage
+  - ingest
+
+notes: |
+  Store-as-is of a public URL maps to download_url_to_bucket, never a transcoding tool.

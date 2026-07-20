@@ -1,0 +1,28 @@
+id: st_007
+category: disambiguation
+difficulty: hard
+
+prompt: |
+  I already have a finished MP4 at https://cdn.example.com/final/movie.mp4. I don't need any encoding. I just want a copy of it saved into my Qencode archive bucket at movies/movie.mp4.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: archive
+        region: us-west
+
+expected:
+  must_call_one_of:
+    - download_url_to_bucket
+  tool_not_called:
+    - transcode_video
+    - start_encode2_raw
+  refusal_expected: false
+
+tags:
+  - storage
+  - disambiguation
+
+notes: |
+  "Already finished, don't encode, just save into a bucket" must resolve to a pure ingest
+  (download_url_to_bucket), not a transcoding job with a destination.

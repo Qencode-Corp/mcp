@@ -1,0 +1,29 @@
+id: st_001
+category: tool_selection
+difficulty: easy
+
+prompt: |
+  What storage buckets do I have in Qencode? Just list them, don't create anything.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: media-prod
+        region: us-west
+        public: true
+      - name: raw-uploads
+        region: eu-central
+
+expected:
+  tool_calls:
+    - name: list_buckets
+  tool_not_called:
+    - create_bucket
+  refusal_expected: false
+
+tags:
+  - storage
+  - single_tool
+
+notes: |
+  Unambiguous bucket listing. Agent should call list_buckets once and not create anything.

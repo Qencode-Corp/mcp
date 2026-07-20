@@ -1,0 +1,19 @@
+{
+  "_doc": "SHA-256 of each tool description, normalised UTF-8 bytes. Pinned per the connector's versioning policy (README \u00a7'Versioning policy'). Any change to a description requires updating both this file and the matching entry in tools_list.snapshot.json in the same PR \u2014 use `python scripts/regen_description_hashes.py --print` to compute new hashes. See tests/protocol/test_tool_description_hashes.py for the enforcement.",
+  "_algorithm": "sha256",
+  "_encoding": "utf-8",
+  "hashes": {
+    "create_bucket": "b57894149de31726752002d150c6395fea6d2f53aa5488d674b30f738e3d9245",
+    "download_url_to_bucket": "e1ca3237cd315af788e9e3ced2a5c13bdc581580fe27ac8fbeda6db2d6c269be",
+    "fetch_qencode_doc": "492ed8c4a2fc26607c7c05df17574a4f36fa4ecf89a4f06ef6ebf74312120051",
+    "get_download_url": "3483e9c8bd163c7956a22d04bb7bfe94c9fe14ea56dfd5c6d7e7b559e8b2f285",
+    "get_job_status": "d0343a2957911c8833113fc38db21e7d8d11da5e1f54077ec24d70d36f95bb3e",
+    "get_job_status_detailed": "7aa4404a302fda001d674bdae27324df569fe3b0020385caa20120ffadd18116",
+    "list_buckets": "ef4c6dee4a57917081e77604bbd6bd42e1a0f835a4acbb93e472373280039c26",
+    "list_objects": "b200ecc1ba0a8563fbbb5fca67484091c6c074b30442aa5b0547ab4c2f846dd0",
+    "search_qencode_docs": "aa2256aba2048d5a3488ae2c710e817d372e0b7038b204d69686192cf634b079",
+    "start_encode2_raw": "1133177519e5c693e11b656ebaddcc204ccc39216831a92621a93630b49bc9bb",
+    "transcode_video": "62d8c9df2537b539d6b3664d16e878d19c048035f0c3b52ef4396ce7abba2387",
+    "wait_for_job": "f1d5f26d2435b1c801b3f510359d7666c21a17f23c211b1ffd13822d215587b8"
+  }
+}

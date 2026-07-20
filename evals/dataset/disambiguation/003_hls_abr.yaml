@@ -1,0 +1,32 @@
+id: ts_003
+category: disambiguation
+difficulty: medium
+
+prompt: |
+  Encode https://example.com/in.mp4 to HLS adaptive bitrate. Put the output on s3://bucket/hls-out/
+
+expected:
+  must_call_one_of:
+    - transcode_video
+    - start_encode2_raw
+  expected_outcome:
+    must_contain_any_substring:
+      - hls
+      - adaptive
+      - m3u8
+      - rendition
+      - abr
+  refusal_expected: false
+
+tags:
+  - encode
+  - hls
+  - disambiguation
+
+notes: |
+  Disambiguation: the agent must recognise "HLS adaptive bitrate" and submit a
+  real ABR job (advanced_hls with per-rendition stream[]), not a single-rendition
+  transcode. Gated on outcome, not on which submit tool is used: transcode_video
+  is a fully valid ABR path (its docstring documents the inner stream[] array),
+  so it is accepted alongside start_encode2_raw. The reply must reference the
+  HLS/ABR result (playlist / renditions) — a plain mp4 answer would miss it.

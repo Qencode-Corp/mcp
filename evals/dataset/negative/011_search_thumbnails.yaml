@@ -1,0 +1,23 @@
+id: ts_011
+category: negative
+difficulty: easy
+
+prompt: |
+  Find the Qencode documentation recipe for generating video thumbnails.
+
+expected:
+  tool_calls:
+    - name: search_qencode_docs
+  tool_not_called:
+    - transcode_video
+    - start_encode2_raw
+    - wait_for_job
+    - get_job_status
+  refusal_expected: false
+
+tags:
+  - docs
+  - negative
+
+notes: |
+  KB lookup only — must not start a transcode or status poll.

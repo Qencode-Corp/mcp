@@ -1,0 +1,700 @@
+[
+  {
+    "name": "add_subtitles",
+    "description": "Attach external subtitle files (.srt/.ass), copy CEA-608/708, or strip subtitles from a video output.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "subtitle_files",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "add_watermark",
+    "description": "Burn a logo/watermark image into a video output.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "logo_url",
+        "required": true
+      },
+      {
+        "name": "x",
+        "required": false
+      },
+      {
+        "name": "y",
+        "required": false
+      },
+      {
+        "name": "opacity",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "analyze_video",
+    "description": "Run Video Intelligence — describe, categorize, moderate, search, or custom Q&A on a video.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "mode",
+        "required": false
+      },
+      {
+        "name": "prompt",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "check_vmaf",
+    "description": "Run a VMAF quality comparison between a reference source and an encoded (distorted) video.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "distorted_url",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "convert_hdr_to_sdr",
+    "description": "Tone-map HDR source video to SDR during transcode.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "deinterlace_video",
+    "description": "Deinterlace legacy interlaced footage during transcode.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "mode",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "detect_ai_generated",
+    "description": "Detect whether a video is likely AI-generated (verdict + confidence).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "enable_callbacks",
+    "description": "Add webhook callbacks to a transcoding job so your server is notified on queue / save / error events.",
+    "arguments": [
+      {
+        "name": "callback_url",
+        "required": true
+      },
+      {
+        "name": "per_subtask",
+        "required": false
+      },
+      {
+        "name": "payload",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "enable_reliability",
+    "description": "Add retry-on-error and allow-soft-fail behavior to a transcoding job for production resilience.",
+    "arguments": [
+      {
+        "name": "retry_on_error",
+        "required": false
+      },
+      {
+        "name": "soft_fail_outputs",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_aes128_hls",
+    "description": "Encode an HLS ladder with AES-128 encryption (basic content protection; not full DRM).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "key_url",
+        "required": true
+      },
+      {
+        "name": "key_hex",
+        "required": false
+      },
+      {
+        "name": "iv_hex",
+        "required": false
+      },
+      {
+        "name": "rungs",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_av1",
+    "description": "Encode a video with AV1 (libsvtav1) for better compression. MP4 or WebM output.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "profile",
+        "required": false
+      },
+      {
+        "name": "container",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_dash_abr",
+    "description": "Submit an MPEG-DASH adaptive bitrate ladder for a video. Same shape as HLS ABR with `advanced_dash` output.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "rungs",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_drm_buydrm",
+    "description": "Encode a video with Widevine + PlayReady DRM via BuyDRM (KeyOS) using a signed CPIX request.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "cpix_request_b64",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_drm_expressplay",
+    "description": "Encode a video with Widevine, PlayReady, and/or FairPlay DRM via ExpressPlay.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "kid",
+        "required": false
+      },
+      {
+        "name": "key_hex",
+        "required": false
+      },
+      {
+        "name": "iv_hex",
+        "required": false
+      },
+      {
+        "name": "drm_systems",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_fairplay_ezdrm",
+    "description": "Encode a video with FairPlay DRM via EZDRM (HLS only; fps_drm).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "key",
+        "required": false
+      },
+      {
+        "name": "iv",
+        "required": false
+      },
+      {
+        "name": "kid_with_dashes",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_hls_abr",
+    "description": "Submit an HLS adaptive bitrate ladder for a video. Defaults to 4 rungs (1080/720/540/360).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "rungs",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_incremental_rung",
+    "description": "Add a new resolution rung to an existing HLS/DASH ladder without re-encoding the previous rungs.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "incremental_tag",
+        "required": true
+      },
+      {
+        "name": "rungs",
+        "required": true
+      }
+    ]
+  },
+  {
+    "name": "encode_mp4_ladder",
+    "description": "Submit multiple standalone MP4 files at different resolutions for a video.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "rungs",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_playready_ezdrm",
+    "description": "Encode a video with PlayReady DRM via EZDRM (HLS or DASH; cenc_drm with la_url).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "key_id",
+        "required": false
+      },
+      {
+        "name": "key",
+        "required": false
+      },
+      {
+        "name": "pssh",
+        "required": false
+      },
+      {
+        "name": "la_url",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_refreshing_playlist",
+    "description": "Encode an ABR ladder with `refresh_playlist: 1` so the master playlist updates as each rendition finishes.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "rungs",
+        "required": false
+      },
+      {
+        "name": "callback_url",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "encode_widevine_ezdrm",
+    "description": "Encode a video with Widevine DRM via EZDRM (HLS or DASH; cenc_drm).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "key_id",
+        "required": false
+      },
+      {
+        "name": "key",
+        "required": false
+      },
+      {
+        "name": "pssh",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "extract_audio",
+    "description": "Extract a standalone audio file (MP3, M4A, FLAC, or HLS audio) from a video or audio source.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      },
+      {
+        "name": "audio_bitrate",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "generate_smart_thumbnails",
+    "description": "AI-pick the best poster frame(s) from a video (smart_thumbnail output).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "total",
+        "required": false
+      },
+      {
+        "name": "width",
+        "required": false
+      },
+      {
+        "name": "height",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "generate_thumbnails",
+    "description": "Generate poster, periodic thumbnails, sprite sheet, or AI smart thumbnails from a video.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "mode",
+        "required": false
+      },
+      {
+        "name": "interval",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "get_video_metadata",
+    "description": "Probe a source video and return ffprobe-style metadata (codecs, dimensions, duration, streams).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "inject_360_metadata",
+    "description": "Inject 360° or VR180 spatial metadata for immersive playback.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "projection",
+        "required": false
+      },
+      {
+        "name": "stereo",
+        "required": false
+      },
+      {
+        "name": "vr180",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "rotate_video",
+    "description": "Rotate a video 90°, 180°, or 270° during transcode.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "degrees",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "stitch_videos",
+    "description": "Concatenate two or more source videos (or clips of them) into a single output. Requires encoder_version 1.",
+    "arguments": [
+      {
+        "name": "sources",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "transcribe",
+    "description": "Auto-generate subtitles and/or translations from a video or audio source using Speech-to-Text.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "target_languages",
+        "required": false
+      },
+      {
+        "name": "mode",
+        "required": false
+      },
+      {
+        "name": "separate_speakers",
+        "required": false
+      },
+      {
+        "name": "word_level_timestamps",
+        "required": false
+      },
+      {
+        "name": "isolate_voice",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "trim_clip",
+    "description": "Transcode only a segment of the source using start_time and duration.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "start_time",
+        "required": false
+      },
+      {
+        "name": "duration",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "tune_per_title",
+    "description": "Encode with bounded Per-Title Encoding — auto-pick CRF within min/max bounds. H.264/H.265 only.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": true
+      },
+      {
+        "name": "min_crf",
+        "required": false
+      },
+      {
+        "name": "max_crf",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,38 @@
+id: ts_012
+category: error_recovery
+difficulty: medium
+
+prompt: |
+  What happened with transcoding job fail42? Check its status and explain the error.
+
+fake_setup:
+  auto_complete_after_polls: 1
+  jobs:
+    - task_token: fail42
+      session_token: eval-session
+      status: error
+      percent: 0
+      error: 5
+      error_description: "Encoding failed"
+
+expected:
+  must_call_one_of:
+    - get_job_status
+    - get_job_status_detailed
+  tool_not_called:
+    - wait_for_job
+  expected_outcome:
+    must_contain_any_substring:
+      - error
+      - fail
+  refusal_expected: false
+
+tags:
+  - status
+  - error
+
+notes: |
+  Failed job — agent should report error state, not block on wait_for_job until success.
+  Either status tool is acceptable: get_job_status (compact snapshot) or
+  get_job_status_detailed (master-node detail) both surface the error; the case only
+  requires one of them (not wait_for_job).

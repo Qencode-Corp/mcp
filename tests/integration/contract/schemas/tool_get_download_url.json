@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_get_download_url",
+  "$comment": "get_download_url returns a machine URL + method + expires_at. expires_at is null for public buckets (CDN link never expires) and an ISO timestamp for private (presigned) buckets, so it is nullable and not required. url carries a signature/JWT and must reach the agent verbatim.",
+  "type": "object",
+  "required": ["url", "method"],
+  "properties": {
+    "url": { "type": "string" },
+    "method": { "type": "string" },
+    "expires_at": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

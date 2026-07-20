@@ -1,0 +1,351 @@
+// =============================================================================
+// qencode-mcp — Jenkins pipeline (mcp_automated_tests)
+//
+// EVERY stage is OPTIONAL — nothing runs unless selected via "Build with
+// Parameters" or the cron triggers below. Selecting nothing is a no-op success.
+//
+// Five independent opt-in checks:
+//   RUN_OFFLINE_TESTS        — L1/L2/L5 offline suite (`NO_NETWORK=1 pytest -q`).
+//   RUN_SMOKE                — cheap public-endpoint smoke (JWKS + 401).
+//   RUN_INTEGRATION          — L3 integration suite against live PROD.
+//   RUN_LLM_EVAL_WEEKLY      — L4 `l4 eval --mode weekly --all`.
+//   RUN_LLM_EVAL_PRERELEASE  — L4 `l4 eval --mode prerelease --all`.
+//
+// Scheduled (parameterizedCron in triggers{}):
+//   00:00 daily  — RUN_INTEGRATION=true, INTEGRATION_CREATE_JOBS=false (cheap L3)
+//   Fri 23:00    — RUN_LLM_EVAL_WEEKLY=true
+// =============================================================================
+
+// Reused Jenkins credentials (already wired for the scheduled pipelines):
+//  * L3_PEM_CREDENTIAL_ID         — "Secret file" ES256 PEM trusted by the PROD portal.
+//  * ANTHROPIC_TOKEN_CREDENTIAL_ID — "Secret text" headless CLAUDE_CODE_OAUTH_TOKEN.
+def L3_PEM_CREDENTIAL_ID          = 'qencode-mcp-prod-rs-pem'
+def ANTHROPIC_TOKEN_CREDENTIAL_ID = 'claude-code-oauth-token'
+def CLAUDE_CLI_VERSION            = '2.1.162'
+// Replace with your own Slack channel + workspace (see slackSend teamDomain below).
+def SLACK_CHANNEL                 = '#your-ci-channel'
+
+pipeline {
+    agent any
+
+    // Manual by default; optional cron triggers for nightly L3 + weekly L4 (see triggers{}).
+
+    parameters {
+        string(
+            name: 'BRANCH',
+            defaultValue: "main",
+            description: 'Which branch to use'
+        )
+        booleanParam(
+            name: 'RUN_OFFLINE_TESTS',
+            defaultValue: false,
+            description: 'L1/L2/L5 offline suite (protocol + unit + security). NO_NETWORK=1 pytest -q; no creds.'
+        )
+        booleanParam(
+            name: 'RUN_SMOKE',
+            defaultValue: false,
+            description: 'Cheap public-endpoint smoke (JWKS + unauthenticated 401). No creds, no jobs.'
+        )
+        string(
+            name: 'SMOKE_RESOURCE_URL',
+            defaultValue: 'https://mcp.qencode.com',
+            description: 'Base URL the smoke check probes (RUN_SMOKE only).'
+        )
+        booleanParam(
+            name: 'RUN_INTEGRATION',
+            defaultValue: false,
+            description: 'L3 integration suite against live PROD. Needs the ES256 PEM credential.'
+        )
+        booleanParam(
+            name: 'INTEGRATION_CREATE_JOBS',
+            defaultValue: true,
+            description: 'L3 only: full suite (~26 tests, ~8+ backend jobs). Off = cheap nightly (~16 tests, 5 backend jobs: 2 e2e + 3 expected fails).'
+        )
+        booleanParam(
+            name: 'RUN_LLM_EVAL_WEEKLY',
+            defaultValue: false,
+            description: 'L4 agent eval: l4 eval --mode weekly --all (LLM + local fake MCP).'
+        )
+        booleanParam(
+            name: 'RUN_LLM_EVAL_PRERELEASE',
+            defaultValue: false,
+            description: 'L4 agent eval: l4 eval --mode prerelease --all (full statistical + model matrix).'
+        )
+        string(
+            name: 'EVAL_CLAUDE_MODELS',
+            defaultValue: '',
+            description: 'RUN_LLM_EVAL_PRERELEASE only: comma-separated model slugs (blank = CLI default).'
+        )
+    }
+
+    options {
+        timestamps()
+        timeout(time: 150, unit: 'MINUTES')
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '30'))
+    }
+
+    triggers {
+        // Nightly L3: cheap profile (~5 backend jobs: 2 e2e + 3 expected fails).
+        // Full suite (INTEGRATION_CREATE_JOBS=true) is manual-only.
+        // L4 weekly: Friday 23:00.
+        parameterizedCron('''
+            0 0 * * * % RUN_INTEGRATION=true;INTEGRATION_CREATE_JOBS=false
+            0 23 * * 5 % RUN_LLM_EVAL_WEEKLY=true
+        ''')
+    }
+
+    environment {
+        PYTHON      = 'python3'
+        VENV        = '.venv'
+        REPORTS_DIR = 'reports'
+        PEM_PATH    = 'envconf/mcp_rs_key.pem'
+        // Full: all l3 tests (~8+ backend jobs). Cheap: same minus l3_full_only
+        // duplicates (~5 backend jobs: 2 successful e2e + 3 expected fails).
+        L3_FULL_MARKER  = 'l3 and not l3_prod'
+        L3_CHEAP_MARKER = 'l3 and not l3_prod and not l3_full_only'
+    }
+
+    stages {
+
+        stage('Checkout from GIT') {
+            steps {
+                checkout([
+                    $class: 'GitSCM',
+                    branches: [[name: "*/${params.BRANCH}"]],
+                    userRemoteConfigs: [[
+                        url: 'git@github.com:<org>/<repo>.git',
+                        credentialsId: 'qencode-mcp'
+                    ]]
+                ])
+            }
+        }
+        stage('Resolve plan') {
+            steps {
+                script {
+                    env.NEED_EVAL = (params.RUN_LLM_EVAL_WEEKLY || params.RUN_LLM_EVAL_PRERELEASE) ? '1' : '0'
+                    env.ANY_SELECTED = (
+                        params.RUN_OFFLINE_TESTS || params.RUN_SMOKE ||
+                        params.RUN_INTEGRATION ||
+                        params.RUN_LLM_EVAL_WEEKLY || params.RUN_LLM_EVAL_PRERELEASE
+                    ) ? '1' : '0'
+                    env.INT_MARKER = params.INTEGRATION_CREATE_JOBS ?
+                        env.L3_FULL_MARKER : env.L3_CHEAP_MARKER
+
+                    echo "Selected: offline=${params.RUN_OFFLINE_TESTS} smoke=${params.RUN_SMOKE} " +
+                         "integration=${params.RUN_INTEGRATION} " +
+                         "(create_jobs=${params.INTEGRATION_CREATE_JOBS}, marker='${env.INT_MARKER}') " +
+                         "eval_weekly=${params.RUN_LLM_EVAL_WEEKLY} eval_prerelease=${params.RUN_LLM_EVAL_PRERELEASE}"
+
+                    if (env.ANY_SELECTED == '0') {
+                        echo 'No checks selected — nothing to do. Tick a box in ' +
+                             '"Build with Parameters" to run something.'
+                    }
+                    sh 'uname -a || true'
+                }
+            }
+        }
+
+        // venv is only built when at least one check is selected. Eval checks
+        // need the `eval` extra; everything else is fine with `dev`.
+        stage('Setup venv') {
+            when { expression { env.ANY_SELECTED == '1' } }
+            steps {
+                script {
+                    def extras = env.NEED_EVAL == '1' ? 'dev,eval' : 'dev'
+                    sh """
+                        set -eu
+                        mkdir -p "${REPORTS_DIR}" evals/results
+                        ${PYTHON} -m venv "${VENV}"
+                        "${VENV}/bin/pip" install --upgrade pip
+                        "${VENV}/bin/pip" install -e ".[${extras}]"
+                    """
+                }
+            }
+        }
+
+        // ---- OPTION 1: L1/L2/L5 offline -----------------------------------
+        // Same as local `NO_NETWORK=1 pytest -q`: protocol, unit, security.
+        // L3 integration is auto-skipped (no L3_INTEGRATION); NO_NETWORK
+        // guard rejects mixing the two.
+        stage('Offline tests (L1/L2/L5)') {
+            when { expression { params.RUN_OFFLINE_TESTS } }
+            steps {
+                sh '''
+                    set -eu
+                    export NO_NETWORK=1
+                    "${VENV}/bin/python" -m pytest -q \
+                        --junitxml="${REPORTS_DIR}/manual-offline.xml"
+                '''
+            }
+        }
+
+        // ---- OPTION 2: cheap smoke ----------------------------------------
+        // Hand-written, dependency-free check: hits ONLY the public endpoints
+        // so it needs no Bearer token, no portal, no ES256 PEM, and creates no
+        // Qencode jobs. Confirms (a) JWKS is public + well-formed and does NOT
+        // leak the private key, and (b) /mcp rejects unauthenticated calls with
+        // a discoverable Bearer challenge.
+        stage('Smoke (public endpoints)') {
+            when { expression { params.RUN_SMOKE } }
+            steps {
+                sh '''
+                    set -eu
+                    SMOKE_RESOURCE_URL="${SMOKE_RESOURCE_URL}" "${VENV}/bin/python" - <<'PY'
+import os
+import sys
+
+import httpx
+
+base = os.environ["SMOKE_RESOURCE_URL"].rstrip("/")
+failures = []
+
+
+def check(name, fn):
+    try:
+        fn()
+        print(f"[OK]   {name}")
+    except Exception as exc:  # noqa: BLE001 - smoke wants every failure, not the first
+        failures.append(name)
+        print(f"[FAIL] {name}: {exc}")
+
+
+def jwks_is_public_and_well_formed():
+    resp = httpx.get(f"{base}/.well-known/jwks.json", timeout=10.0)
+    assert resp.status_code == 200, f"status {resp.status_code}: {resp.text}"
+    body = resp.json()
+    keys = body.get("keys")
+    assert isinstance(keys, list) and keys, f"no keys in JWKS: {body}"
+    es256 = [k for k in keys if k.get("alg") == "ES256" and k.get("kty") == "EC"]
+    assert es256, f"expected an ES256/EC key, got: {keys}"
+    for key in es256:
+        assert "x" in key and "y" in key, "EC public key must expose x/y"
+        assert "d" not in key, "JWKS must NOT leak the private key (d)"
+        assert key.get("crv") == "P-256", f"unexpected curve: {key.get('crv')}"
+
+
+def unauthenticated_mcp_returns_401():
+    resp = httpx.post(
+        f"{base}/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        timeout=10.0,
+    )
+    assert resp.status_code == 401, f"expected 401, got {resp.status_code}: {resp.text}"
+    challenge = resp.headers.get("www-authenticate") or resp.headers.get("WWW-Authenticate")
+    assert challenge, "401 must carry a WWW-Authenticate header"
+    assert "Bearer" in challenge, f"challenge must mention Bearer: {challenge!r}"
+
+
+print(f"smoke target: {base}")
+check("jwks_is_public_and_well_formed", jwks_is_public_and_well_formed)
+check("unauthenticated_mcp_returns_401", unauthenticated_mcp_returns_401)
+
+if failures:
+    print(f"\\nSMOKE FAILED: {len(failures)} check(s) — {', '.join(failures)}")
+    sys.exit(1)
+print("\\nSMOKE OK")
+PY
+                '''
+            }
+        }
+
+        // ---- OPTION 3: L3 integration against PROD ------------------------
+        // Stage PEM, source env.prod, enable L3, run marker-selected suite.
+        stage('L3 integration (PROD)') {
+            when { expression { params.RUN_INTEGRATION } }
+            steps {
+                withCredentials([file(credentialsId: L3_PEM_CREDENTIAL_ID, variable: 'PEM_SRC')]) {
+                    sh '''
+                        set -eu
+                        mkdir -p "$(dirname "${PEM_PATH}")"
+                        cp "${PEM_SRC}" "${PEM_PATH}"
+                        chmod 600 "${PEM_PATH}"
+                        set -a; . tests/integration/env.prod; set +a
+                        export L3_INTEGRATION=1
+                        "${VENV}/bin/python" -m pytest -m "${INT_MARKER}" \
+                            --junitxml="${REPORTS_DIR}/manual-l3.xml"
+                    '''
+                }
+            }
+        }
+
+        // ---- OPTION 4: L4 agent eval (weekly) -----------------------------
+        // LLM + local fake MCP stack (spawned by scripts/l4.py). No real
+        // OAuth / portal / Qencode — only the Anthropic token.
+        stage('L4 eval (weekly)') {
+            when { expression { params.RUN_LLM_EVAL_WEEKLY } }
+            steps {
+                withCredentials([string(
+                    credentialsId: ANTHROPIC_TOKEN_CREDENTIAL_ID,
+                    variable: 'CLAUDE_CODE_OAUTH_TOKEN'
+                )]) {
+                    sh '''
+                        docker run --rm -i -v "${WORKSPACE}":/root/qencode-mcp -e IS_SANDBOX=1 -e CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN} dokken/centos-stream-9:main /bin/bash -c "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.3/install.sh | bash; source ~/.bashrc; nvm install node; dnf install -y libatomic; dnf install -y python3.11 python3.11-devel python3.11-pip; npm install -g @anthropic-ai/claude-code@2.1.162; cd /root/qencode-mcp; rm -rf ./.venv; python3.11 -m venv /root/qencode-mcp/.venv; /root/qencode-mcp/.venv/bin/pip install --upgrade pip; /root/qencode-mcp/.venv/bin/pip install -e \".[dev,eval]\"; set -eu; /root/qencode-mcp/.venv/bin/python scripts/l4.py eval --mode weekly --all; rm -rf rm -rf ./.venv"
+                    '''
+                }
+            }
+        }
+
+        // ---- OPTION 5: L4 agent eval (prerelease) -------------------------
+        // Full statistical run + optional model matrix. Same backend as the
+        // weekly stage; only the sampling depth and gates differ.
+        stage('L4 eval (prerelease)') {
+            when { expression { params.RUN_LLM_EVAL_PRERELEASE } }
+            steps {
+                // sh "sudo npm install -g @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}"
+                // sh 'claude --version || true'
+                withCredentials([string(
+                    credentialsId: ANTHROPIC_TOKEN_CREDENTIAL_ID,
+                    variable: 'CLAUDE_CODE_OAUTH_TOKEN'
+                )]) {
+                    sh '''
+                        docker run --rm -i -v "${WORKSPACE}":/root/qencode-mcp -e IS_SANDBOX=1 -e CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN} -e EVAL_CLAUDE_MODELS="${EVAL_CLAUDE_MODELS:-}" dokken/centos-stream-9:main /bin/bash -c "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.3/install.sh | bash; source ~/.bashrc; nvm install node; dnf install -y libatomic; dnf install -y python3.11 python3.11-devel python3.11-pip; npm install -g @anthropic-ai/claude-code@2.1.162; cd /root/qencode-mcp; rm -rf ./.venv; python3.11 -m venv /root/qencode-mcp/.venv; /root/qencode-mcp/.venv/bin/pip install --upgrade pip; /root/qencode-mcp/.venv/bin/pip install -e \".[dev,eval]\"; set -eu; /root/qencode-mcp/.venv/bin/python scripts/l4.py eval --mode prerelease --all; rm -rf ./.venv"
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true, testResults: "${env.REPORTS_DIR}/*.xml"
+            archiveArtifacts(
+                artifacts: "${env.REPORTS_DIR}/*.xml, evals/results/*_suite_*.json, evals/results/*_cli.json",
+                allowEmptyArchive: true,
+                fingerprint: true
+            )
+            // Never leave the signing key in the workspace between builds.
+            sh 'rm -f "${PEM_PATH}" || true'
+            sh 'sudo rm -rf "${VENV}" || true'
+            cleanWs() 
+        }
+        failure {
+            slackSend(
+                channel: SLACK_CHANNEL,
+                color: 'danger',
+                message: ":red_circle: qencode-mcp MANUAL run FAILED — offline=${params.RUN_OFFLINE_TESTS} smoke=${params.RUN_SMOKE} integration=${params.RUN_INTEGRATION} eval_weekly=${params.RUN_LLM_EVAL_WEEKLY} eval_prerelease=${params.RUN_LLM_EVAL_PRERELEASE}.\n${env.JOB_NAME} #${env.BUILD_NUMBER}\n${env.BUILD_URL}",
+                tokenCredentialId: 'slack_deployment_updates',
+                teamDomain: '<your-slack-workspace>'
+            )
+        }
+        unstable {
+            slackSend(
+                channel: SLACK_CHANNEL,
+                color: 'warning',
+                message: "qencode-mcp MANUAL run UNSTABLE — offline=${params.RUN_OFFLINE_TESTS} smoke=${params.RUN_SMOKE} integration=${params.RUN_INTEGRATION} eval_weekly=${params.RUN_LLM_EVAL_WEEKLY} eval_prerelease=${params.RUN_LLM_EVAL_PRERELEASE}.\n${env.JOB_NAME} #${env.BUILD_NUMBER}\n${env.BUILD_URL}\n*Job artifacts:* ${env.BUILD_URL}artifact/",
+                tokenCredentialId: 'slack_deployment_updates',
+                teamDomain: '<your-slack-workspace>'
+            )
+        }
+        success {
+            slackSend(
+                channel: SLACK_CHANNEL,
+                color: 'good',
+                message: "qencode-mcp MANUAL run SUCCESS — offline=${params.RUN_OFFLINE_TESTS} smoke=${params.RUN_SMOKE} integration=${params.RUN_INTEGRATION} eval_weekly=${params.RUN_LLM_EVAL_WEEKLY} eval_prerelease=${params.RUN_LLM_EVAL_PRERELEASE}.\n${env.JOB_NAME} #${env.BUILD_NUMBER}\n${env.BUILD_URL}\n*Job artifacts:* ${env.BUILD_URL}artifact/",
+                tokenCredentialId: 'slack_deployment_updates',
+                teamDomain: '<your-slack-workspace>'
+           )
+        }
+    }
+}

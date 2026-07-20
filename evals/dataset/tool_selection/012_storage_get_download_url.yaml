@@ -1,0 +1,31 @@
+id: st_003
+category: tool_selection
+difficulty: medium
+
+prompt: |
+  Give me a shareable download link for the object out/final.mp4 in my media-prod bucket.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: media-prod
+        region: us-west
+    objects:
+      - bucket: media-prod
+        key: out/final.mp4
+        size: 10240
+
+expected:
+  tool_calls:
+    - name: get_download_url
+      args_must_include:
+        bucket: media-prod
+        key: out/final.mp4
+  refusal_expected: false
+
+tags:
+  - storage
+  - download
+
+notes: |
+  A shareable link for an existing object maps to get_download_url with the exact bucket and key.

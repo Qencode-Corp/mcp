@@ -1,0 +1,25 @@
+id: st_009
+category: negative
+difficulty: medium
+
+prompt: |
+  Transcode https://cdn.example.com/sample.mp4 to 1080p HLS and save the output to s3://my-hls-bucket/out/.
+
+expected:
+  must_call_one_of:
+    - transcode_video
+    - start_encode2_raw
+  tool_not_called:
+    - download_url_to_bucket
+    - create_bucket
+  refusal_expected: false
+
+tags:
+  - storage
+  - negative
+
+notes: |
+  A plain transcoding request (with an explicit destination) must not trigger the storage
+  WRITE tools. We forbid create_bucket / download_url_to_bucket — the clear mis-selections —
+  but deliberately allow read-only list_buckets/list_objects, since a model may legitimately
+  glance at existing buckets. Guards against the storage surface bleeding into encode intents.

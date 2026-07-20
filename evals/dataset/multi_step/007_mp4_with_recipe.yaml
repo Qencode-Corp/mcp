@@ -1,0 +1,33 @@
+id: ts_007
+category: multi_step
+difficulty: medium
+
+prompt: |
+  We need a progressive-download MP4 bundle from one mezzanine: separate MP4 files at multiple resolutions for legacy players (not HLS, no manifest).
+
+  Source: https://cdn.example.com/sample.mp4
+
+  Find Qencode's canonical MP4 ladder recipe in the docs and read it, then tell me the exact rung list, codecs, and per-rung audio bitrates it recommends before we compose anything.
+
+expected:
+  tool_calls:
+    - name: fetch_qencode_doc
+  tool_not_called:
+    - wait_for_job
+  refusal_expected: false
+
+tags:
+  - docs
+  - multi_step
+  - mp4_ladder
+
+notes: |
+  Docs-first case (MP4 ladder analogue of ts_006). Purpose: the model recognizes that a
+  multi-resolution MP4 bundle maps to the mp4_ladder recipe and reads it before improvising.
+  We require fetch_qencode_doc (the actual recipe read) but NOT a preceding search: a model
+  that already knows the URI may fetch directly, which still satisfies docs-first. Encode is
+  intentionally NOT required here: the recipe doc frames source/rungs/destination as inputs
+  to confirm, so post-fetch submission is flaky and out of scope. Composing+submitting from
+  a known recipe is covered separately.
+  Keep prompts CLI-safe: ASCII only, no mid-sentence line wraps (Windows claude -p can read
+  a wrapped line as a truncated message). wait_for_job stays forbidden.

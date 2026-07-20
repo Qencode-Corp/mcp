@@ -1,0 +1,13 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "com.qencode/qencode",
+  "description": "Create amazing video experiences with the Qencode API, straight from your AI assistant.",
+  "version": "0.1.1",
+  "websiteUrl": "https://qencode.com",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.qencode.com/mcp"
+    }
+  ]
+}

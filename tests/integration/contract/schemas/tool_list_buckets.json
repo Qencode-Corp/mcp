@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_list_buckets",
+  "$comment": "list_buckets returns the account's Media Storage buckets. Each entry MUST carry name/region/created_at/public — the agent-facing docs promise those four fields. Object left open (additionalProperties: true) so a future portal addition (e.g. size/quota) flows through without breaking the live contract test.",
+  "type": "object",
+  "required": ["buckets"],
+  "properties": {
+    "buckets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "region", "created_at", "public"],
+        "properties": {
+          "name": { "type": "string" },
+          "region": { "type": "string" },
+          "created_at": { "type": "string" },
+          "public": { "type": "boolean" }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

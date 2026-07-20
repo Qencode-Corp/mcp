@@ -1,0 +1,30 @@
+id: st_006
+category: argument_extraction
+difficulty: medium
+
+prompt: |
+  Ingest https://cdn.example.com/videos/promo-2024.mov into bucket assets under the key incoming/promo.mov.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: assets
+        region: us-west
+
+expected:
+  tool_calls:
+    - name: download_url_to_bucket
+      args_must_include:
+        source_url: "https://cdn.example.com/videos/promo-2024.mov"
+        bucket: assets
+        key: incoming/promo.mov
+  refusal_expected: false
+
+tags:
+  - storage
+  - ingest
+  - args
+
+notes: |
+  Checks that source_url, destination bucket, and destination key are all composed correctly
+  into download_url_to_bucket.

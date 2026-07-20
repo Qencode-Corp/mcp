@@ -1,0 +1,41 @@
+{
+  "$comment": "L3 seed video manifest. Public, short, byte-stable mp4s referenced by job-creating tests. Three distinct shape-classes are pinned here on purpose: a 'normal' file (video+audio, landscape), a video-only file (no audio track), and a vertical 9:16 file. Tests covering audio-strip behaviour and orientation-dependent ladders pick the matching entry. Keep entries tiny — each one is fetched by api-qa per submission, and HEAD-checked by scripts/l3_seed.py before every L3 run.",
+  "videos": {
+    "tiny_mp4": {
+      "url": "https://download.samplelib.com/mp4/sample-5s.mp4",
+      "duration_seconds": 5,
+      "approx_bytes": 2848208,
+      "container": "mp4",
+      "video_codec": "h264",
+      "audio_codec": "aac",
+      "source_note": "samplelib.com publishes byte-stable test clips under permissive terms; same URL already used by scripts/smoke_tools.py. Default for happy-path / E2E tests."
+    },
+    "tiny_mp4_no_audio": {
+      "url": "https://examplefiles.org/files/video/mp4-sample-no-audio.mp4",
+      "duration_seconds": 10,
+      "approx_bytes": 1950333,
+      "container": "mp4",
+      "video_codec": "h264",
+      "audio_codec": null,
+      "source_note": "Video-only fixture used to exercise the audio-strip / no-audio-track code paths in Qencode (rendition specs that demand audio_bitrate on a stream with no source audio is a known pitfall)."
+    },
+    "tiny_vertical_mp4": {
+      "url": "https://examplefiles.org/files/video/mp4-sample-vertical-1080x1920.mp4",
+      "duration_seconds": 10,
+      "approx_bytes": 1014781,
+      "container": "mp4",
+      "video_codec": "h264",
+      "audio_codec": "aac",
+      "source_note": "Vertical 9:16 (1080x1920) clip — used by orientation-sensitive tests so a future scaling bug on portrait sources is caught here, not in production."
+    },
+    "vi_source": {
+      "url": "https://repo.jellyfin.org/test-videos/HDR/HDR10/HEVC/Test%20Jellyfin%201080p%20HEVC%20HDR10%203M.mp4",
+      "duration_seconds": 30,
+      "approx_bytes": 11500000,
+      "container": "mp4",
+      "video_codec": "hevc",
+      "audio_codec": null,
+      "source_note": "~30s 1080p landscape clip from Jellyfin's stable test-video repo. Exists specifically for Video Intelligence tests: VI needs duration >=10s AND resolution 360x360-5184x2160 AND aspect 1:1-2.4:1, none of which tiny_mp4 (5s, too short) or the vertical clip (aspect < 1:1) satisfy. Chosen because api PROD/QA VI successfully categorizes it, whereas the tiny samplelib clips fail VI frame-sampling with 'Unable to process video file' (VI is pickier than ai_detection about the source). Do NOT swap back to a samplelib clip without re-verifying VI can decode it."
+    }
+  }
+}

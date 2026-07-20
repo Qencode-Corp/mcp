@@ -1,0 +1,298 @@
+"""SSRF defence for source URLs accepted by the MCP tools.
+
+The boundary this module guards: an attacker-supplied URL in
+``transcode_video.source`` or ``start_encode2_raw.query.source``
+flowing onward to the upstream Qencode API. See
+``docs/security/THREAT_MODEL.md`` §2 (T2 / MCP05) and §3 (boundary
+B3) for the threat context.
+
+Defence goals (in priority order):
+
+1. **Don't help an attacker reach RS-adjacent services** through
+   obvious literal URLs — loopback (``127.0.0.1``, ``::1``),
+   metadata endpoints (AWS IMDS ``169.254.169.254``,
+   ``metadata.google.internal``), private RFC1918 / RFC4193 ranges.
+2. **Reject exotic schemes** (``file://``, ``gopher://``,
+   ``javascript:``, ``data:``, ``dict://``) that have been the source
+   of SSRF gadgets in HTTP fetchers historically. The connector
+   wouldn't pass them to Qencode anyway, but failing fast at the
+   tool boundary gives the agent a clear actionable error instead
+   of waiting for an opaque upstream timeout.
+3. **Catch numeric-encoding bypasses** for IPv4 (``2130706433``,
+   ``0x7f000001``) that ``ipaddress.ip_address`` doesn't recognise
+   but most HTTP clients happily resolve to a real address.
+
+Out of scope (documented limitations):
+
+* **No DNS resolution.** A public hostname that resolves to a private
+  IP (classic DNS rebinding) is *not* caught here. Reasons:
+  (a) DNS would introduce a network round-trip on every tool call;
+  (b) it would break ``NO_NETWORK=1`` tests; (c) Qencode is a public
+  ingress that does its own fetcher-side SSRF checks. Adding DNS
+  validation here would be defence-in-depth, but it's deferred to
+  Phase 3 step 5 ("DoS resilience") or later.
+* **No port-level filtering.** Whether port 22 / 23 / 11211 should
+  be blocked is a debate we punt to Qencode.
+* **No octal IPv4 parsing.** ``http://017700000001/`` (octal
+  127.0.0.1) is not normalised — Python 3 rejects ``int("017", 0)``
+  for that exact reason, and the attack class is rare enough in
+  modern tooling that the false-positive risk of a regex-based
+  parser outweighs the catch.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+from urllib.parse import urlsplit
+
+_IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+# Schemes that may legitimately appear as source URLs.
+# - http / https get hostname-level checks below.
+# - s3 / tus pass through (validated by upstream / portal flows).
+# Anything else is rejected outright (see ``_BANNED_SCHEMES`` in the
+# error message construction).
+_ALLOWED_SCHEMES = frozenset({"http", "https", "s3", "tus"})
+
+# CIDR blocks we ban *in addition to* the heuristics on
+# ``IPAddress`` (``is_private`` / ``is_loopback`` / …). The standard
+# library's classification depends on Python version: 100.64.0.0/10
+# (RFC 6598 carrier-grade NAT) was only added to ``_private_networks``
+# in CPython 3.12, so we list it explicitly to cover 3.10 / 3.11
+# (the project's lower bound is 3.10 per pyproject).
+#
+# Any future "this CIDR should also be blocked even though
+# ``is_private`` doesn't know about it" goes here, with a one-line
+# reason. The list intentionally stays small — the IP-class
+# heuristics already cover ~95 % of the threat shapes; this is the
+# patch list for the remaining 5 %.
+_EXTRA_BANNED_V4_NETWORKS = (
+    ipaddress.IPv4Network("100.64.0.0/10"),  # RFC 6598 CGNAT — missing on Py<3.12
+)
+_EXTRA_BANNED_V6_NETWORKS: tuple[ipaddress.IPv6Network, ...] = ()
+
+# Hostnames that always denote an RS-adjacent target regardless of
+# what they resolve to. We block them by string match so that a
+# tampered ``/etc/hosts`` on the server can't widen the attack
+# surface.
+_BANNED_HOSTNAMES = frozenset(
+    {
+        "localhost",
+        "ip6-localhost",
+        "ip6-loopback",
+        "0.0.0.0",  # noqa: S104 — defensively listed; not a bind address.
+        # Cloud metadata endpoints — same threat shape across providers.
+        "metadata.google.internal",
+        "metadata",
+        "instance-data",
+        "metadata.azure.com",
+        "metadata.azure.internal",
+    }
+)
+
+
+def assert_safe_status_url(url: str) -> None:
+    """Raise ``ValueError`` if a job ``status_url`` looks like an SSRF vector.
+
+    Defence-in-depth for ``get_job_status_detailed``: the ``status_url``
+    is supplied by the upstream Qencode API (trusted), but the connector
+    POSTs to it verbatim, so we re-run the same loopback / private-range /
+    metadata-endpoint host checks used for source URLs before following it.
+    Unlike ``assert_safe_source_url`` this requires ``https`` specifically —
+    a job master node is never reached over ``http`` / ``s3`` / ``tus`` —
+    and never resolves DNS (same offline guarantee).
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("status URL is empty.")
+
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise ValueError(f"status URL is malformed: {exc}.") from None
+
+    if parsed.scheme.lower() != "https":
+        raise ValueError(
+            f"status URL scheme must be https (got {parsed.scheme!r})."
+        )
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"status URL has no host: {url!r}.")
+
+    if host in _BANNED_HOSTNAMES:
+        raise ValueError(
+            f"status URL host {host!r} resolves to an RS-adjacent service "
+            f"(loopback / cloud metadata endpoint); refusing to follow."
+        )
+
+    ip = _try_parse_ip(host)
+    if ip is not None:
+        _assert_routable_ip(ip, host=host)
+
+
+# Suffix an S3/CDN endpoint URL returned by the portal must end with before the
+# RS will stream bytes to it. The presigned PUT/GET target is portal-controlled
+# (trusted), so this is defense-in-depth: it stops a compromised/misconfigured
+# portal from steering the RS at a loopback / private / non-Qencode host. Covers
+# ``<region>.s3.qencode.com`` (prod), ``…s3-qa…`` / ``…s3-stage…``, and the
+# ``…media-storage….qencode.com`` public-CDN form (contract §6).
+_STORAGE_ENDPOINT_SUFFIX = ".qencode.com"
+
+
+def assert_safe_storage_endpoint(url: str) -> None:
+    """Raise ``ValueError`` if a portal-provided presigned URL is unsafe to call.
+
+    Requires ``https`` and a ``*.qencode.com`` host that is not a literal
+    non-routable IP. Used by ``download_url_to_bucket`` before it PUTs bytes to
+    the presigned upload URL — the source URL keeps its own
+    ``assert_safe_source_url`` check.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("storage endpoint URL is empty.")
+
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise ValueError(f"storage endpoint URL is malformed: {exc}.") from None
+
+    if parsed.scheme.lower() != "https":
+        raise ValueError(
+            f"storage endpoint URL scheme must be https (got {parsed.scheme!r})."
+        )
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"storage endpoint URL has no host: {url!r}.")
+
+    ip = _try_parse_ip(host)
+    if ip is not None:
+        _assert_routable_ip(ip, host=host)
+
+    if host != "qencode.com" and not host.endswith(_STORAGE_ENDPOINT_SUFFIX):
+        raise ValueError(
+            f"storage endpoint host {host!r} is not a Qencode storage host "
+            f"(expected *{_STORAGE_ENDPOINT_SUFFIX}); refusing to stream to it."
+        )
+
+
+def assert_safe_source_url(url: str) -> None:
+    """Raise ``ValueError`` if ``url`` looks like an SSRF vector.
+
+    Only ``http`` / ``https`` URLs get the full host check; ``s3://``
+    and ``tus:`` pass through after a scheme allow-list check.
+    Synchronous and offline: no DNS, no socket, no I/O.
+
+    Why a single function rather than a class: the check is a leaf
+    operation called once per tool invocation. A class with policy
+    knobs would be over-engineered for what is essentially a
+    boundary assertion.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("source URL is empty.")
+
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise ValueError(f"source URL is malformed: {exc}.") from None
+
+    scheme = parsed.scheme.lower()
+    if not scheme:
+        raise ValueError(f"source URL has no scheme: {url!r}.")
+
+    if scheme not in _ALLOWED_SCHEMES:
+        raise ValueError(
+            f"source URL scheme {scheme!r} is not allowed (SSRF / "
+            f"exotic-fetcher defence). Use one of: "
+            f"{sorted(_ALLOWED_SCHEMES)}."
+        )
+
+    if scheme in {"s3", "tus"}:
+        # Upstream / portal flows own these. The connector's job ends
+        # at "scheme is on the allow-list".
+        return
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"source URL has no host: {url!r}.")
+
+    if host in _BANNED_HOSTNAMES:
+        raise ValueError(
+            f"source URL host {host!r} resolves to an RS-adjacent "
+            f"service (loopback / cloud metadata endpoint); refusing "
+            f"to forward to upstream."
+        )
+
+    ip = _try_parse_ip(host)
+    if ip is not None:
+        _assert_routable_ip(ip, host=host)
+
+
+def _try_parse_ip(host: str) -> _IPAddress | None:
+    """Return an IP address if ``host`` denotes one, else ``None``.
+
+    Covers three encodings that all map to the same wire address:
+
+    * Dotted IPv4 (``127.0.0.1``) — via ``ipaddress.ip_address``.
+    * Standard IPv6 (``::1``, ``fe80::1``) — same.
+    * Numeric IPv4 (decimal ``2130706433``, hex ``0x7f000001``,
+      binary ``0b...``) — via ``int(host, 0)``. Browsers and many
+      HTTP clients accept these; without normalisation an attacker
+      could bypass the loopback / private-range check by passing
+      ``http://2130706433/`` instead of ``http://127.0.0.1/``.
+
+    Octal IPv4 (``017700000001``) is deliberately skipped — see the
+    module docstring for the rationale.
+    """
+    candidate = host.strip("[]")
+
+    try:
+        return ipaddress.ip_address(candidate)
+    except ValueError:
+        pass
+
+    try:
+        n = int(candidate, 0)
+    except (ValueError, OverflowError):
+        return None
+
+    if 0 <= n <= 0xFFFF_FFFF:
+        return ipaddress.IPv4Address(n)
+    return None
+
+
+def _assert_routable_ip(ip: _IPAddress, *, host: str) -> None:
+    """Raise ``ValueError`` if ``ip`` is in any non-routable class.
+
+    Multiple classes can apply to one address (e.g. ``127.0.0.1`` is
+    both ``is_loopback`` and ``is_private``); we surface all of them
+    in the error message so the operator sees exactly which boundary
+    fired.
+    """
+    flags: list[str] = []
+    if ip.is_loopback:
+        flags.append("loopback")
+    if ip.is_link_local:
+        flags.append("link-local (incl. AWS IMDS 169.254.169.254)")
+    if ip.is_private:
+        flags.append("private (RFC1918 / RFC4193)")
+    if ip.is_reserved:
+        flags.append("reserved")
+    if ip.is_multicast:
+        flags.append("multicast")
+    if ip.is_unspecified:
+        flags.append("unspecified (0.0.0.0 / ::)")
+    # Extra CIDR patches — see _EXTRA_BANNED_*_NETWORKS rationale.
+    extra_networks = (
+        _EXTRA_BANNED_V4_NETWORKS
+        if isinstance(ip, ipaddress.IPv4Address)
+        else _EXTRA_BANNED_V6_NETWORKS
+    )
+    for net in extra_networks:
+        if ip in net:
+            flags.append(f"private (extra CIDR {net})")
+            break
+    if flags:
+        raise ValueError(
+            f"source URL host {host!r} is a non-routable IP "
+            f"({', '.join(flags)}); refusing to forward to upstream."
+        )

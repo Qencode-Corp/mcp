@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_list_objects",
+  "$comment": "list_objects returns objects[] + is_truncated, plus next_token only when truncated. The empty-bucket case (objects: [], is_truncated: false) is legal. Each object MUST carry key/size/last_modified — that's what the browse→download pipeline consumes.",
+  "type": "object",
+  "required": ["objects", "is_truncated"],
+  "properties": {
+    "objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "size", "last_modified"],
+        "properties": {
+          "key": { "type": "string" },
+          "size": { "type": ["integer", "number"] },
+          "last_modified": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "is_truncated": { "type": "boolean" },
+    "next_token": { "type": "string" }
+  },
+  "additionalProperties": true
+}

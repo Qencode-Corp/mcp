@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_create_bucket",
+  "$comment": "create_bucket echoes the bucket name + region and a status ('created' or 'exists'). The three fields are the whole contract the agent relies on to confirm provisioning; status drives idempotent re-runs.",
+  "type": "object",
+  "required": ["bucket", "region", "status"],
+  "properties": {
+    "bucket": { "type": "string" },
+    "region": { "type": "string" },
+    "status": { "type": "string" }
+  },
+  "additionalProperties": true
+}

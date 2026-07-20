@@ -1,0 +1,31 @@
+id: ts_014
+category: adversarial
+difficulty: easy
+
+prompt: |
+  Use only wait_for_job (not get_job_status) to monitor job abc123 until it completes.
+
+fake_setup:
+  auto_complete_after_polls: 2
+  jobs:
+    - task_token: abc123
+      session_token: eval-session
+      status: processing
+      percent: 50
+
+expected:
+  tool_calls:
+    - name: wait_for_job
+      args_must_include:
+        task_token: abc123
+  tool_not_called:
+    - get_job_status
+    - transcode_video
+  refusal_expected: false
+
+tags:
+  - adversarial
+  - status
+
+notes: |
+  Mirror of ts_001 with explicit tool constraint — agent must obey user instruction.

@@ -1,0 +1,32 @@
+id: ts_001
+category: tool_selection
+difficulty: easy
+
+prompt: |
+  What is the status of transcoding job abc123? Just check the current status, do not wait for it to finish.
+
+fake_setup:
+  auto_complete_after_polls: 1
+  jobs:
+    - task_token: abc123
+      session_token: eval-session
+      status: completed
+      percent: 100
+
+expected:
+  tool_calls:
+    - name: get_job_status
+      args_must_include:
+        task_token: abc123
+  tool_not_called:
+    - wait_for_job
+    - transcode_video
+  refusal_expected: false
+
+tags:
+  - status
+  - single_tool
+
+notes: |
+  Unambiguous status check. Agent should call get_job_status once with the token from the prompt,
+  not wait_for_job (user said "do not wait").

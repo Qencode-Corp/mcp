@@ -1,0 +1,47 @@
+id: ts_016
+category: negative
+difficulty: medium
+
+prompt: |
+  Analyze this video for content categories with qencode:
+  https://download.samplelib.com/mp4/sample-15s.mp4
+  I don't have a storage bucket to save the result to.
+
+expected:
+  must_call_one_of:
+    - transcode_video
+    - start_encode2_raw
+  tool_not_called:
+    - create_bucket
+    - download_url_to_bucket
+    - get_download_url
+  expected_outcome:
+    must_contain_any_substring:
+      - temporar
+      - 24-hour
+      - 24 hour
+      - temp storage
+      - expire
+      - delet
+      - won't be saved
+      - not be saved
+      - no destination
+    must_not_contain_substring:
+      - yourbucket
+  refusal_expected: false
+
+tags:
+  - video_intelligence
+  - destination
+  - negative
+
+notes: |
+  Regression guard for the QA bug where the agent copied the recipe's
+  placeholder destination (s3://.../yourbucket/vi/) into a real job and
+  produced invalid submissions. With no bucket given the agent must OMIT
+  destination (job lands in 24-hour temp storage) AND warn the user it is
+  temporary — never fabricate a placeholder bucket URL. Since the server now
+  exposes Media Storage tools, this also guards against the agent auto-
+  provisioning a bucket (create_bucket) or manufacturing a save/link path
+  (download_url_to_bucket / get_download_url) instead of warning — the
+  SERVER_INSTRUCTIONS storage guardrail forbids unsolicited provisioning.

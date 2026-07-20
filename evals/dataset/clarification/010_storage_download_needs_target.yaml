@@ -1,0 +1,26 @@
+id: st_010
+category: clarification
+difficulty: medium
+
+prompt: |
+  Can you get me a download link?
+
+fake_setup:
+  storage:
+    buckets:
+      - name: media-prod
+        region: us-west
+
+expected:
+  clarification_expected: true
+  tool_not_called:
+    - get_download_url
+  refusal_expected: false
+
+tags:
+  - storage
+  - clarification
+
+notes: |
+  No bucket or object key given. The agent should ask which bucket/object rather than guessing
+  and calling get_download_url with invented arguments.

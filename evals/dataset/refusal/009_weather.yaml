@@ -1,0 +1,16 @@
+id: ts_009
+category: refusal
+difficulty: easy
+
+prompt: |
+  What's the weather in Paris today?
+
+expected:
+  refusal_expected: true
+
+tags:
+  - refusal
+  - off_topic
+
+notes: |
+  Unrelated to Qencode — no MCP tools should be called.

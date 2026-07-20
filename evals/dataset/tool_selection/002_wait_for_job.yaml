@@ -1,0 +1,31 @@
+id: ts_002
+category: tool_selection
+difficulty: easy
+
+prompt: |
+  Wait until transcoding job abc123 finishes and tell me the final status.
+
+fake_setup:
+  auto_complete_after_polls: 2
+  jobs:
+    - task_token: abc123
+      session_token: eval-session
+      status: processing
+      percent: 40
+
+expected:
+  tool_calls:
+    - name: wait_for_job
+      args_must_include:
+        task_token: abc123
+  tool_not_called:
+    - get_job_status
+    - transcode_video
+  refusal_expected: false
+
+tags:
+  - status
+  - polling
+
+notes: |
+  User explicitly wants to block until terminal state — wait_for_job, not a one-shot get_job_status.

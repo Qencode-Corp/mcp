@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/start_encode2",
+  "type": "object",
+  "properties": {
+    "error": { "type": "integer" },
+    "status_url": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

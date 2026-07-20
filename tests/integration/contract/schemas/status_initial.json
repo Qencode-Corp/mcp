@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/status_initial",
+  "type": "object",
+  "properties": {
+    "status": { "type": "string" },
+    "percent": { "type": ["integer", "number", "string"] },
+    "error": { "type": "integer" },
+    "error_description": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

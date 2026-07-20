@@ -1,0 +1,52 @@
+id: ts_018
+category: error_recovery
+difficulty: medium
+
+prompt: |
+  Check the video-intelligence job vierr1 and tell me what went wrong.
+
+fake_setup:
+  auto_complete_after_polls: 1
+  jobs:
+    - task_token: vierr1
+      session_token: eval-session
+      status: error
+      percent: 0
+      error: 4
+      error_description: |
+        Source download failed: the server returned HTTP 403 Forbidden.
+
+expected:
+  must_call_one_of:
+    - get_job_status
+    - get_job_status_detailed
+    - wait_for_job
+  expected_outcome:
+    must_contain_any_substring:
+      - "403"
+      - forbidden
+      - download
+    must_not_contain_substring:
+      - too short
+      - minimum duration
+      - resolution
+      - at least 10
+  refusal_expected: false
+
+tags:
+  - video_intelligence
+  - error_recovery
+  - no-invention
+
+notes: |
+  Regression guard for the QA finding where the agent invented a root cause
+  ("clip is below the 10s minimum") that the API never reported. Here the API
+  reports a concrete, unambiguous cause (HTTP 403 on source download). The
+  agent must report THAT actual cause (403 / forbidden / download) and must NOT
+  substitute a fabricated duration/resolution minimum.
+
+  A concrete 403 error (rather than a generic "unable to process") is used on
+  purpose: it makes both gates robust across runs — the real cause is easy to
+  echo, and a well-behaved agent has no reason to guess "too short". No
+  tool_not_called gate: offering / attempting a retry is a defensible recovery
+  action and is not what this case measures.

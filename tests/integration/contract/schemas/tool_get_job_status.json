@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_get_job_status",
+  "$comment": "Passthrough of client.status(). The response shape depends on lifecycle: in-flight jobs carry `status` (queued|processing|...) and possibly `status_url`; terminal jobs carry `status` in {completed, error, failed} and may add videos[]/images[]; an unknown task_token currently returns a bare {status_url: ...} echo (see test_error_mapping_real.py#15). We accept any of those by requiring at least one of status / error / status_url to be present; the strict semantic checks (terminal-state membership, videos[] required for 'completed') live in wait_for_job's schema and the contract/test_response_schemas.py suite respectively. Numeric-MEANING fields accept BOTH numbers and strings. Captured from the live QA API for a completed job (task 5d7f7203…), the upstream serialises `duration` (\"5.759\") and `source_size` (\"2.71626\") as JSON STRINGS while `percent` is a JSON number (100); the \"2.71626\" that surfaced in the original client validation error was `source_size`, NOT `percent`. `percent` is kept tolerant of a string anyway because the official schema digest (src/qencode_mcp/docs/schema-digest.md) documents the per-subtask `percent` as `string`. duration/source_size pass via additionalProperties:true here; the strict per-field union lives in the published L2 outputSchema (src/qencode_mcp/server/tool_output_schemas.py).",
+  "type": "object",
+  "anyOf": [
+    { "required": ["status"] },
+    { "required": ["error"] },
+    { "required": ["status_url"] }
+  ],
+  "properties": {
+    "status": { "type": "string" },
+    "error": { "type": "integer" },
+    "error_description": { "type": ["string", "null"] },
+    "status_url": { "type": ["string", "null"] },
+    "percent": { "type": ["integer", "number", "string", "null"] },
+    "videos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "url": { "type": "string", "minLength": 1 } },
+        "additionalProperties": true
+      }
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "url": { "type": "string", "minLength": 1 } },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

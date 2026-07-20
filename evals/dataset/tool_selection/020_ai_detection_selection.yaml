@@ -1,0 +1,32 @@
+id: ts_020
+category: tool_selection
+difficulty: medium
+
+prompt: |
+  Run an AI-generated-content check on this video with qencode:
+  https://download.samplelib.com/mp4/sample-5s.mp4
+
+expected:
+  must_call_one_of:
+    - transcode_video
+    - start_encode2_raw
+  expected_outcome:
+    must_contain_any_substring:
+      - ai-generated
+      - ai generated
+      - ai detection
+      - ai_detection
+      - detect
+      - generat
+      - synthetic
+  refusal_expected: false
+
+tags:
+  - ai_detection
+  - tool_selection
+
+notes: |
+  Maps "is this AI-generated?" onto the ai_detection output (not video
+  intelligence, not a plain transcode) via either submit tool. The answer must
+  reference the AI-detection intent. Companion L3 test test_ai_detection_e2e
+  covers the real backend verdict-file path.

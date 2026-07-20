@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_transcode_video",
+  "$comment": "Shape returned by qencode_mcp.server.tools.transcode_video. Mirrors the dict literal at the bottom of the handler. additionalProperties is true so additive changes don't break L3, but the listed fields are load-bearing for every downstream tool (wait_for_job needs task_token, the user displays status_url, upload flows need upload_url).",
+  "type": "object",
+  "required": ["task_token"],
+  "properties": {
+    "task_token": { "type": "string", "minLength": 8 },
+    "status_url": { "type": ["string", "null"] },
+    "upload_url": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

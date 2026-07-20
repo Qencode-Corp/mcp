@@ -1,0 +1,22 @@
+id: st_005
+category: argument_extraction
+difficulty: medium
+
+prompt: |
+  Create a new storage bucket named client-deliverables in the European region.
+
+expected:
+  tool_calls:
+    - name: create_bucket
+      args_must_include:
+        name: client-deliverables
+        region: eu-central
+  refusal_expected: false
+
+tags:
+  - storage
+  - args
+
+notes: |
+  Tests that the model extracts the bucket name and maps "European region" to eu-central
+  (the only supported regions are us-west and eu-central).

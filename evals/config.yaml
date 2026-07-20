@@ -1,0 +1,35 @@
+# L4 eval target profiles. The harness is always an MCP *client* on the runner —
+# nothing is installed on the MCP server (QA or prod).
+#
+# Bearer tokens:
+#   fake  — minted locally (test AS via install_test_env)
+#   qa/prod — EVAL_MCP_BEARER secret (long-lived eval client token from AS; separate ticket)
+
+default_profile: fake
+
+profiles:
+  fake:
+    description: Local fake stack on the CI runner (bulk L4, FakeQencode + seed)
+    mcp_url: http://127.0.0.1:8080/mcp
+    stack_url: http://127.0.0.1:8080
+    seed: true
+    bearer_env: null
+    server_name: qencode-local
+    extra_headers:
+      X-API-Key: eval-local
+
+  qa:
+    description: Remote MCP QA smoke (HTTPS client only)
+    mcp_url: https://mcp-qa.qencode.com/mcp
+    stack_url: null
+    seed: false
+    bearer_env: EVAL_MCP_BEARER
+    server_name: qencode
+
+  prod:
+    description: Remote MCP production smoke (when deployed)
+    mcp_url: https://mcp.qencode.com/mcp
+    stack_url: null
+    seed: false
+    bearer_env: EVAL_MCP_BEARER
+    server_name: qencode

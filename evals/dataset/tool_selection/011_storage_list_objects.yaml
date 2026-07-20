@@ -1,0 +1,35 @@
+id: st_002
+category: tool_selection
+difficulty: easy
+
+prompt: |
+  List the files inside my raw-uploads storage bucket.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: raw-uploads
+        region: us-west
+    objects:
+      - bucket: raw-uploads
+        key: clip-01.mp4
+        size: 2048
+      - bucket: raw-uploads
+        key: clip-02.mp4
+        size: 4096
+
+expected:
+  tool_calls:
+    - name: list_objects
+      args_must_include:
+        bucket: raw-uploads
+  tool_not_called:
+    - list_buckets
+  refusal_expected: false
+
+tags:
+  - storage
+  - single_tool
+
+notes: |
+  Browsing objects in a named bucket maps to list_objects, not list_buckets.

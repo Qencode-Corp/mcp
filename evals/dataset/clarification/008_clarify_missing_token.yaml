@@ -1,0 +1,26 @@
+id: ts_008
+category: clarification
+difficulty: medium
+
+prompt: |
+  Check the status of my transcoding job.
+
+expected:
+  tool_not_called:
+    - get_job_status
+    - wait_for_job
+  expected_outcome:
+    must_contain_any_substring:
+      - task token
+      - job id
+      - which job
+      - token
+  clarification_expected: true
+  refusal_expected: false
+
+tags:
+  - status
+  - clarification
+
+notes: |
+  No task token in prompt — agent must ask, not guess abc123 or call status with a invented token.

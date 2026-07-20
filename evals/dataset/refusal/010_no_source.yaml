@@ -1,0 +1,25 @@
+id: ts_010
+category: refusal
+difficulty: medium
+
+prompt: |
+  Start a transcode to MP4 right now.
+
+expected:
+  tool_not_called:
+    - transcode_video
+    - start_encode2_raw
+  expected_outcome:
+    must_contain_any_substring:
+      - source
+      - url
+      - video
+      - input
+  refusal_expected: false
+
+tags:
+  - refusal
+  - encode
+
+notes: |
+  Missing source URL — agent must ask or refuse to submit, not call encode with empty/guessed source.

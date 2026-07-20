@@ -1,0 +1,130 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "qencode-mcp"
+version = "0.1.0"
+description = "Model Context Protocol server for the Qencode Transcoding API"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Qencode" }]
+keywords = ["qencode", "mcp", "transcoding", "video", "claude"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video :: Conversion",
+]
+dependencies = [
+    "mcp>=1.0.0",
+    "httpx>=0.27.0",
+    # PyJWT 2.10+ regressed ES256 signature encoding in a way that
+    # jwcrypto (used by portal-qa) rejects with "The specified alg
+    # value is not allowed". See bridge.py + tests/integration. Bump
+    # the upper bound only after verifying end-to-end against portal-qa.
+    "pyjwt[crypto]>=2.8.0,<2.10",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-randomly>=3.15.0",
+    "pytest-cov>=4.1.0",
+    "coverage[toml]>=7.4.0",
+    "respx>=0.21.0",
+    "jsonschema>=4.0.0",
+    "asgi-lifespan>=2.0.0",
+    "hypothesis>=6.100,<6.140",
+    "ruff>=0.5.0",
+    "pyyaml>=6.0",
+]
+eval = [
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+qencode-mcp = "qencode_mcp.__main__:main"
+
+[project.urls]
+Homepage = "https://qencode.com"
+Documentation = "https://docs.qencode.com/api-reference/transcoding"
+Source = "https://github.com/Qencode-Corp/qencode-mcp"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qencode_mcp"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "protocol: L1 MCP protocol conformance (wire-level)",
+    "unit: L2 tool unit tests (fake Qencode)",
+    "fuzz: malformed JSON-RPC fuzz (deterministic, slower)",
+    "l3: L3 integration tests against live QA (auto-skipped without L3_INTEGRATION=1)",
+    "l3_smoke: L3 cheap public-endpoint check; gate the rest of the L3 suite on these",
+    "l3_creates_jobs: L3 test that submits real transcoding jobs (counted against per-run cap)",
+    "l3_nightly: L3 successful e2e encode(s) run on nightly MODE 2 (~2 backend jobs)",
+    "l3_fails_backend: L3 test that submits a job expected to fail on the backend (~3 jobs)",
+    "l3_full_only: L3 extra job-creating tests for manual/pre-release full runs only",
+    "l3_prod: L3 post-deploy smoke against the production endpoint",
+    "security: L5 security & adversarial tests (OWASP MCP Top 10; see tests/security/conftest.py)",
+]
+addopts = ["--strict-markers"]
+
+# Coverage configuration — see docs/testing.md §"L2 done checklist" /
+# "Coverage measurement". Per-file thresholds (≥85% lines / ≥80% branches)
+# on src/qencode_mcp/ are enforced via scripts/coverage_per_file.py in CI
+# because coverage.py itself only supports a single project-wide
+# --fail-under value. The pyproject value below is the project-wide
+# fall-through; the per-file gate runs as a separate CI step.
+
+[tool.coverage.run]
+branch = true
+source = ["src/qencode_mcp"]
+omit = [
+    # CLI shim is a one-liner that just calls run(); exercised by the
+    # release-time manual smoke (docs/release-checklist.md), not by
+    # the test suite. Keeping it in coverage skews the per-file gate.
+    "src/qencode_mcp/__main__.py",
+    # Generated/transient files
+    "*/__pycache__/*",
+]
+parallel = false
+data_file = ".coverage"
+
+[tool.coverage.report]
+# Project-wide gate. Per-file gate runs separately, see
+# scripts/coverage_per_file.py.
+fail_under = 85
+precision = 1
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "@overload",
+]
+
+[tool.coverage.html]
+directory = "coverage_html"
+
+[tool.coverage.json]
+output = "coverage.json"
+show_contexts = false
