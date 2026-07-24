@@ -96,14 +96,29 @@ Tip: sign in to [portal.qencode.com](https://portal.qencode.com) in your browser
 
 ### Tools
 
+**Transcoding & jobs**
+
 | Tool | Description |
 | ---- | ----------- |
 | `transcode_video` | Submit a job from a source URL to one or more outputs. Convenience wrapper — auto-injects `encoder_version: 2` (or `1` for VMAF) when omitted. |
 | `start_encode2_raw` | Escape hatch — submit a job with the full `query` JSON exactly as the [Qencode API](https://docs.qencode.com/api-reference/transcoding/#start_encode2___query__attributes--format__attributes) expects. |
 | `get_job_status` | One-shot status snapshot by `task_token`. |
+| `get_job_status_detailed` | Full, authoritative job status, including per-rendition progress and output details. |
 | `wait_for_job` | Poll until terminal state, timeout, or internal poll cap. Do not call in parallel with other tools in the same client batch. |
 | `search_qencode_docs` | Search the built-in knowledge base of recipes and reference docs. |
 | `fetch_qencode_doc` | Fetch the full content of a knowledge-base resource by `qencode://` URI (tool-based counterpart to `resources/read`). |
+
+**Media Storage**
+
+Bucket management and ingest for Qencode Media Storage. These ride the same OAuth grant as the transcoding tools — no extra scope and no re-consent.
+
+| Tool | Description |
+| ---- | ----------- |
+| `list_buckets` | List the Media Storage buckets available to the account. |
+| `create_bucket` | Create a new bucket. Called only on an explicit request — not to satisfy a missing `destination`. |
+| `list_objects` | Browse the contents of a bucket. |
+| `get_download_url` | Return a time-limited download URL for an existing object. |
+| `download_url_to_bucket` | Server-side copy of a public URL into a bucket (ingest, no transcoding). |
 
 ### Resources
 

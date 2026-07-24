@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qencode-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Model Context Protocol server for the Qencode Transcoding API"
 readme = "README.md"
 license = { text = "MIT" }
@@ -55,7 +55,7 @@ qencode-mcp = "qencode_mcp.__main__:main"
 [project.urls]
 Homepage = "https://qencode.com"
 Documentation = "https://docs.qencode.com/api-reference/transcoding"
-Source = "https://github.com/Qencode-Corp/qencode-mcp"
+Source = "https://github.com/Qencode-Corp/mcp"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/qencode_mcp"]
