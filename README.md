@@ -163,7 +163,7 @@ Full threat model and adversarial test coverage: [`docs/security/THREAT_MODEL.md
 
 ```bash
 uv venv && uv pip install -e ".[dev]"
-NO_NETWORK=1 pytest -q              # offline L1 + L2 + L5 (~400 tests)
+NO_NETWORK=1 pytest -q              # offline L1 + L2 + L5 (~540 tests)
 pytest -m protocol                # MCP wire conformance only
 pytest -m unit                    # per-tool logic (FakeQencode)
 pytest -m security                # OWASP MCP Top 10 adversarial suite
@@ -188,6 +188,16 @@ Clients negotiate a version at `initialize`. This server targets **[MCP 2025-11-
 - L3 against live QA / PROD: [`tests/integration/README.md`](tests/integration/README.md)
 - L4 agent evals: [`evals/README.md`](evals/README.md)
 - Pre-release gate: [`docs/release-checklist.md`](docs/release-checklist.md)
+
+## Versioning policy
+
+The connector follows [SemVer](https://semver.org/) applied to the **MCP surface** — tools, prompts, resources, OAuth scopes, and supported protocol versions. Qencode HTTP API changes are out of scope (they are the API's own concern, not the connector's).
+
+- **MAJOR** — a breaking surface change: a tool/prompt/resource is removed or renamed, a previously optional argument becomes required, an OAuth scope is added or tightened in a way that forces re-consent, or a supported MCP protocol version is dropped.
+- **MINOR** — a backward-compatible addition: a new tool/prompt/resource, a new optional argument, or a newly supported protocol version.
+- **PATCH** — no change to the surface shape: tool/prompt description rewordings, knowledge-base/doc updates, and bug fixes.
+
+Surface changes are guarded by snapshot tests under [`tests/protocol/`](tests/protocol). When you change the surface, regenerate the snapshots (`python scripts/regen_tools_snapshot.py`) and bump the version in the **same** PR: `pyproject.toml`, `src/qencode_mcp/__init__.py`, `server.json`, and a new `CHANGELOG.md` entry must all agree.
 
 ## Links
 

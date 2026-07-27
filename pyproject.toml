@@ -22,7 +22,15 @@ classifiers = [
     "Topic :: Multimedia :: Video :: Conversion",
 ]
 dependencies = [
-    "mcp>=1.0.0",
+    # Upper bound is load-bearing: the tools/list snapshot + description
+    # hash pins (tests/protocol/) encode the exact docstring formatting the
+    # SDK emits, which changed across minor releases (older SDKs dedented
+    # docstrings, 1.19+ preserves indentation). A fresh minor can silently
+    # turn the offline suite red. Bump this range only alongside a snapshot
+    # regen: `python scripts/regen_tools_snapshot.py` +
+    # `python scripts/regen_description_hashes.py`. Floor 1.17 is the first
+    # release exposing `build_resource_metadata_url`, which auth.py imports.
+    "mcp>=1.19.0,<1.20",
     "httpx>=0.27.0",
     # PyJWT 2.10+ regressed ES256 signature encoding in a way that
     # jwcrypto (used by portal-qa) rejects with "The specified alg

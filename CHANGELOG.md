@@ -33,7 +33,3 @@ Alpha release on QA (`https://mcp-qa.qencode.com/mcp`).
 - Twenty-one slash-command prompts covering ABR, DRM, thumbnails, STT, stitching, callbacks, and more.
 - OAuth 2.1 streamable HTTP transport with portal session-token bridge.
 - Offline test suite (L1 protocol, L2 unit, L5 security) and L3 integration against live QA.
-
-[Unreleased]: https://github.com/Qencode-Corp/mcp/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/Qencode-Corp/mcp/releases/tag/v1.1.0
-[0.1.0]: https://github.com/Qencode-Corp/mcp/releases/tag/v0.1.0

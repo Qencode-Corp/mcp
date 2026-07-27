@@ -139,9 +139,8 @@ For every issue (no matter how small):
    `security(MCP0X): <one-line description>`.
 
 If the issue is severe enough that publishing the regression test
-would itself disclose an attack vector, file under the project's
-private-disclosure path first (see project root `SECURITY.md` if it
-exists; otherwise email the maintainers).
+would itself disclose an attack vector, email the maintainers
+privately before opening any public PR.
 
 ## Findings ledger
 
