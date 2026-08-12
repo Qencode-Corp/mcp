@@ -1,0 +1,17 @@
+{
+  "name": "qencode",
+  "version": "1.0.0",
+  "description": "Qencode video transcoding and Media Storage via hosted MCP (OAuth).",
+  "author": {
+    "name": "Qencode",
+    "url": "https://github.com/Qencode-Corp"
+  },
+  "repository": "https://github.com/Qencode-Corp/mcp",
+  "homepage": "https://qencode.com",
+  "license": "MIT",
+  "keywords": [
+    "qencode",
+    "qencode transcoding",
+    "qencode mcp"
+  ]
+}
