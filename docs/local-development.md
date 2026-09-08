@@ -60,6 +60,12 @@ export MCP_RESOURCE_URL=http://localhost:8080
 
 OAuth clients must then use that same URL as the MCP endpoint (and the AS must issue tokens with matching `aud`).
 
+## Glama catalog inspect (not a local RS)
+
+`qencode-mcp-inspect` is stdio-only for Glama directory scoring. It does not
+replace this runbook and must not be given production secrets. See
+[`glama-release.md`](glama-release.md).
+
 ## RS public endpoints
 
 | Path | Purpose |

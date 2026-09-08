@@ -181,6 +181,14 @@ Clients negotiate a version at `initialize`. This server targets **[MCP 2025-11-
 | 2025-06-18  | CI matrix      | Regression guard for mid-2025 clients      |
 | 2025-03-26  | Not targeted   | Batching semantics differ from 2025-06-18  |
 
+### Directory listings (Glama)
+
+The connector users install is the hosted endpoint above. For
+[Glama Servers](https://glama.ai/mcp/servers/Qencode-Corp/mcp) / awesome-mcp-servers
+scoring only, this repo also ships `qencode-mcp-inspect` (stdio, dummy env,
+`tools/call` refused). That is not a supported client transport. See
+[`docs/glama-release.md`](docs/glama-release.md).
+
 ### More docs
 
 - Local server / env vars: [`docs/local-development.md`](docs/local-development.md)

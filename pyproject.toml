@@ -59,6 +59,7 @@ eval = [
 
 [project.scripts]
 qencode-mcp = "qencode_mcp.__main__:main"
+qencode-mcp-inspect = "qencode_mcp.inspect:main"
 
 [project.urls]
 Homepage = "https://qencode.com"

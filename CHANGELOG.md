@@ -4,6 +4,12 @@ All notable changes to the **MCP connector surface** (tools, resources, prompts,
 
 ## [Unreleased]
 
+### Added
+
+- Catalog-only `qencode-mcp-inspect` stdio entrypoint and Dockerfile so Glama
+  Servers can score `tools/list` without OAuth. Not a client transport; every
+  `tools/call` is refused. See `docs/glama-release.md`.
+
 ## [1.1.0] — 2026-07-24
 
 ### Added
