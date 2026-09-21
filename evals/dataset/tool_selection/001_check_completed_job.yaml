@@ -29,4 +29,4 @@ tags:
 
 notes: |
   Unambiguous status check. Agent should call get_job_status once with the token from the prompt,
-  not wait_for_job (user said "do not wait").
+  not list_jobs / wait_for_job (user said "do not wait").

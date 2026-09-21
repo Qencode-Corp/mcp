@@ -2,11 +2,10 @@
 
 docs/testing.md §"Test categories" — Category B (Input validation): pin
 the OBSERVED behaviour for boundary inputs (empty string, control
-characters, wrong type). For ``get_job_status`` the tool has no input
-guard of its own — invalid tokens are passed straight to ``/v1/status``,
-which echoes back a status payload with ``error: 13`` (unknown task).
-We pin THAT behaviour so any future refactor that decides to reject at
-the boundary forces a deliberate test update + L3-spec / docs update.
+characters, wrong type). Empty / whitespace-only ``task_token`` is
+rejected locally (no ``/v1/status`` call) and returned as a status
+payload with ``error: 13``. Other malformed tokens are passed straight
+to ``/v1/status``, which echoes back ``error: 13`` (unknown task).
 
 Note: the JSON-RPC ``inputSchema`` rejection of wrong-type ``task_token``
 (int instead of string) is covered in
@@ -17,11 +16,12 @@ Python is duck-typed and types reach the wire as form-encoded strings.
 
 from __future__ import annotations
 
-import pytest
+import json
 
+import pytest
 from jsonschema import Draft202012Validator
 
-from qencode_mcp.server import get_job_status
+from qencode_mcp.server import fetch_job_result, get_job_status
 from qencode_mcp.server.tool_output_schemas import TOOL_OUTPUT_SCHEMAS
 from tests._support.tool_context import tool_auth_context
 from tests.unit._fakes.qencode import JobStatus
@@ -52,6 +52,68 @@ async def test_returns_status_and_is_idempotent(respx_with_fake) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Completed-job artifacts: analysis outputs deliver a file, not a video
+# ---------------------------------------------------------------------------
+
+
+async def _poll_until_completed(token: str, *, limit: int = 5) -> dict:
+    for _ in range(limit):
+        status = await get_job_status(token)
+        if status["status"] == "completed":
+            return status
+    raise AssertionError(f"job {token} did not complete within {limit} polls")
+
+
+@pytest.mark.asyncio
+async def test_completed_analysis_job_carries_a_readable_result_file(respx_with_fake) -> None:
+    """A finished ``video_intelligence`` job points at a file that can be read.
+
+    The real API gives an analysis job no video at all: the answer is a file
+    named in ``texts[].storage.names``, and ``meta`` is all-``null``. When the
+    fake instead returned an .mp4 with an empty ``texts[]``, an agent had every
+    reason to conclude the analysis had not run — a state production cannot
+    produce, and one that cost us a false L4 failure. Pin both halves: the
+    pointer is there, and joining folder + name reaches the real bytes.
+    """
+    _, fake = respx_with_fake
+    async with tool_auth_context():
+        token = fake.handle("/v1/create_task", {"token": "fake-qencode-session-token"})[1][
+            "task_token"
+        ]
+        query = {
+            "source": "https://example.com/in.mp4",
+            "format": [{"output": "video_intelligence", "mode": "categorization"}],
+        }
+        fake.handle("/v1/start_encode2", {"task_token": token, "query": json.dumps(query)})
+        status = await _poll_until_completed(token)
+
+        assert status["videos"] == []
+        entry = status["texts"][0]
+        name = entry["storage"]["names"]["json"]
+        assert name == "categorization.json"
+        result = await fetch_job_result(f"{entry['url']}/{name}")
+
+    assert entry["meta"] == {"categories": None, "result": None}
+    assert result["result_json"]["categories"][0]["name"] == "Nature & Travel"
+
+
+@pytest.mark.asyncio
+async def test_completed_transcode_job_still_carries_only_a_video(respx_with_fake) -> None:
+    """Control for the case above: a plain mp4 job is unchanged (video, no texts)."""
+    _, fake = respx_with_fake
+    async with tool_auth_context():
+        token = fake.handle("/v1/create_task", {"token": "fake-qencode-session-token"})[1][
+            "task_token"
+        ]
+        query = {"source": "https://example.com/in.mp4", "format": [{"output": "mp4"}]}
+        fake.handle("/v1/start_encode2", {"task_token": token, "query": json.dumps(query)})
+        status = await _poll_until_completed(token)
+
+    assert status["texts"] == []
+    assert status["videos"][0]["url"].endswith(".mp4")
+
+
+# ---------------------------------------------------------------------------
 # Category B — input validation (parameterised edge-case table)
 # ---------------------------------------------------------------------------
 
@@ -64,8 +126,6 @@ async def test_returns_status_and_is_idempotent(respx_with_fake) -> None:
 # the error marker (rather than just "didn't crash") means we'd notice if
 # the upstream contract changed shape upstream.
 _INVALID_TOKENS = [
-    pytest.param("", "empty_string", id="empty"),
-    pytest.param("   ", "whitespace_only", id="whitespace"),
     # Control characters — newline could be a header-injection vector at
     # an HTTP boundary; here we verify httpx form-encodes them safely
     # (URL-encoded → upstream rejects gracefully) instead of corrupting the
@@ -95,6 +155,22 @@ async def test_invalid_task_token_surfaces_status_error_not_crash(
     # Fake's _status() returns status="error", error=13 for unknown tokens.
     assert result.get("status") == "error", result
     assert result.get("error") == 13, result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("task_token", ["", "   "], ids=["empty", "whitespace"])
+async def test_empty_task_token_does_not_hit_api(
+    respx_with_fake, task_token: str
+) -> None:
+    """Blank tokens are rejected locally — ChatGPT was calling with ``\"\"``."""
+    _, fake = respx_with_fake
+    async with tool_auth_context():
+        result = await get_job_status(task_token)
+
+    assert result["status"] == "error"
+    assert result["error"] == 13
+    assert "required" in result["error_description"]
+    assert all(c.path != "/v1/status" for c in fake.calls)
 
 
 # ---------------------------------------------------------------------------

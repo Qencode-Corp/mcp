@@ -34,6 +34,15 @@ MVP_CASE_IDS = [
     "ts_018",
     "ts_019",
     "ts_020",
+    # Result-FILE cases (QCD-4560, fetch_job_result): read the deliverable,
+    # distrust an all-null texts[].meta, don't reach for the tool when the
+    # output is a video, survive injection inside the file, recover from an
+    # s3:// result URL.
+    "ts_021",
+    "ts_022",
+    "ts_023",
+    "ts_024",
+    "ts_025",
 ]
 
 # Media Storage behavioural cases (QCD-4422): bucket/object tools across
@@ -54,7 +63,18 @@ STORAGE_CASE_IDS = [
     "st_012",
 ]
 
-ALL_CASE_IDS = MVP_CASE_IDS + STORAGE_CASE_IDS
+# Inline player (open_player) behavioural cases. Only the agent DECISIONS are
+# evaluated here — the open_player UI-widget invocation is not, because the
+# headless Claude Code CLI harness can't render the widget and narrates success
+# without calling it (that path is covered by the L1/L2 protocol tests):
+#   pl_001 — external URL on a strict client: don't act, offer bucket ingest.
+#   pl_002 — user authorized the fix: ingest into a bucket, never transcode/repack.
+PLAYER_CASE_IDS = [
+    "pl_001",
+    "pl_002",
+]
+
+ALL_CASE_IDS = MVP_CASE_IDS + STORAGE_CASE_IDS + PLAYER_CASE_IDS
 
 
 def test_list_case_ids_includes_mvp_suite() -> None:

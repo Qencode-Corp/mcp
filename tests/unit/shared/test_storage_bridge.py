@@ -102,6 +102,33 @@ async def test_derive_storage_access_surfaces_status_and_code() -> None:
 
 
 @pytest.mark.asyncio
+async def test_derive_storage_access_raises_typed_storage_error() -> None:
+    """The failure is a StorageError carrying the portal ``code`` + HTTP status.
+
+    StorageError subclasses RuntimeError, so the message/behaviour is unchanged;
+    the typed attributes are what usage analytics reads to classify the row as a
+    handled ``tool_error`` (``code`` → ``error_detail``) rather than ``unexpected``.
+    """
+    from qencode_mcp.errors import StorageError
+
+    url = config.PORTAL_STORAGE_DERIVE_URL
+    with respx.mock(assert_all_called=True) as router:
+        router.post(url).mock(
+            return_value=httpx.Response(
+                404,
+                json={"error": 1, "detail": "bucket 'nope' not found",
+                      "code": "bucket_not_found", "status": "error"},
+            )
+        )
+        with pytest.raises(StorageError) as exc:
+            await bridge.derive_storage_access("user_x", "proj_1", "list_objects", bucket="nope")
+
+    assert isinstance(exc.value, RuntimeError)  # backward-compatible type
+    assert exc.value.code == "bucket_not_found"
+    assert exc.value.status == 404
+
+
+@pytest.mark.asyncio
 async def test_derive_storage_access_handles_non_json_error_body() -> None:
     """A non-JSON portal error still yields a usable RuntimeError with the status."""
     url = config.PORTAL_STORAGE_DERIVE_URL
@@ -135,3 +162,23 @@ async def test_derive_storage_access_redacts_secret_in_error_body() -> None:
     message = str(exc.value)
     assert fake_jwt not in message
     assert REDACTION in message
+
+
+@pytest.mark.asyncio
+async def test_derive_storage_access_read_timeout_is_readable() -> None:
+    """A portal ReadTimeout on the storage derive POST is a non-empty BridgeError."""
+    import re
+
+    from qencode_mcp.errors import BridgeError
+
+    url = config.PORTAL_STORAGE_DERIVE_URL
+    with respx.mock(assert_all_called=True) as router:
+        router.post(url).mock(side_effect=httpx.ReadTimeout(""))
+        with pytest.raises(BridgeError) as exc:
+            await bridge.derive_storage_access("user_x", "proj_1", "list_buckets")
+
+    message = str(exc.value)
+    assert message, "BridgeError message must be non-empty"
+    assert url in message
+    assert "ReadTimeout" in message
+    assert re.search(r"after \d+\.\d+s", message)

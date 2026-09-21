@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from posixpath import splitext
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
@@ -21,6 +22,66 @@ import respx
 from .fixture_catalog import DEFAULT_FIXTURES_DIR, FixtureCatalog, default_fixtures_dir
 
 TERMINAL_STATUSES = frozenset({"completed", "error", "failed"})
+
+# Folder the fake serves result FILES from (QCD-4560). Analysis / transcript
+# outputs put their deliverable in a file and the status only points at it, so
+# ``fetch_job_result`` needs a real https URL to GET. A hostname (not an IP) on
+# a non-banned domain so ``assert_safe_result_url`` lets it through.
+RESULT_BASE_URL = "https://fake.qencode.test/results"
+
+_CONTENT_TYPE_BY_EXT: dict[str, str] = {
+    ".json": "application/json",
+    ".txt": "text/plain",
+    ".srt": "application/x-subrip",
+    ".vtt": "text/vtt",
+    ".xml": "application/xml",
+}
+
+# Deliverable a completed analysis output leaves behind: output type → (file
+# name, body). Bodies are deliberately tiny and obviously synthetic; what
+# matters is that the file EXISTS and carries the answer, because that is where
+# the real API puts it.
+_ANALYSIS_ARTIFACTS: dict[str, tuple[str, str]] = {
+    "ai_detection": ("ai_detection.json", '{"verdict": "REAL", "confidence": 0.91}'),
+    "speech_to_text": ("transcript.txt", "Synthetic transcript served by the fake stack.\n"),
+    "metadata": ("metadata.json", '{"format": {"duration": "5.759"}}'),
+    "vmaf": ("vmaf.json", '{"vmaf": {"mean": 93.4}}'),
+}
+
+# ``video_intelligence`` names its file after the requested mode.
+_VI_ARTIFACTS: dict[str, tuple[str, str]] = {
+    "categorization": (
+        "categorization.json",
+        '{"categories": [{"name": "Nature & Travel", "rating": 0.88}]}',
+    ),
+    "description": (
+        "description.json",
+        '{"description": "A short synthetic clip used by the fake stack."}',
+    ),
+    "search": ("search.json", '{"result": [{"start": 3, "end": 7, "rank": 1}]}'),
+    "moderation": ("moderation.json", '{"result": {"flagged": false}}'),
+    "custom": ("custom.json", '{"result": "Synthetic custom analysis answer."}'),
+}
+
+
+def _analysis_artifacts(query: dict[str, Any] | None) -> list[tuple[str, str, str]]:
+    """``(output, file name, body)`` for every text-producing output in ``query``."""
+    formats = (query or {}).get("format")
+    if not isinstance(formats, list):
+        return []
+    found: list[tuple[str, str, str]] = []
+    for entry in formats:
+        if not isinstance(entry, dict):
+            continue
+        output = str(entry.get("output", ""))
+        if output == "video_intelligence":
+            mode = str(entry.get("mode") or "categorization")
+            name, body = _VI_ARTIFACTS.get(mode, _VI_ARTIFACTS["categorization"])
+            found.append((output, name, body))
+        elif output in _ANALYSIS_ARTIFACTS:
+            name, body = _ANALYSIS_ARTIFACTS[output]
+            found.append((output, name, body))
+    return found
 
 
 class JobStatus(str, Enum):
@@ -42,6 +103,7 @@ class Job:
     error: int = 0
     error_description: str | None = None
     videos: list[dict[str, Any]] = field(default_factory=list)
+    texts: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -78,6 +140,7 @@ class FakeQencode:
         self.auto_complete_after_polls = max(1, auto_complete_after_polls)
         self.jobs: dict[str, Job] = {}
         self.calls: list[RecordedCall] = []
+        self.result_files: dict[str, tuple[str, str]] = {}
         self._status_polls: dict[str, int] = {}
         self._pending_errors: dict[str, _PendingError] = {}
         self._pending_http: dict[str, list[_PendingHttp]] = {}
@@ -104,6 +167,7 @@ class FakeQencode:
     def reset(self) -> None:
         self.jobs.clear()
         self.calls.clear()
+        self.result_files.clear()
         self._status_polls.clear()
         self._pending_errors.clear()
         self._pending_http.clear()
@@ -171,6 +235,57 @@ class FakeQencode:
         )
         self._status_polls[task_token] = 0
 
+    def add_result_file(
+        self,
+        path: str,
+        body: str,
+        *,
+        content_type: str | None = None,
+    ) -> str:
+        """Serve ``body`` at ``RESULT_BASE_URL/path``; returns the full URL.
+
+        Backs ``fetch_job_result`` tests: the tool GETs the file itself, so the
+        fake needs to answer a real https request rather than only describe the
+        file in a status payload.
+        """
+        key = path.strip("/")
+        if content_type is None:
+            content_type = _CONTENT_TYPE_BY_EXT.get(
+                splitext(key)[1].lower(), "application/octet-stream"
+            )
+        self.result_files[key] = (body, content_type)
+        return f"{RESULT_BASE_URL}/{key}"
+
+    def add_text_output(
+        self,
+        task_token: str,
+        *,
+        kind: str,
+        name: str,
+        content: str,
+        meta: dict[str, Any] | None = None,
+    ) -> str:
+        """Attach a ``texts[]`` entry to a job and serve its file. Returns the file URL.
+
+        Mirrors the real upstream shape: the entry carries the FOLDER in ``url``
+        and the filename in ``storage.names.<ext>``, so a caller has to join
+        them to reach the deliverable. ``meta`` defaults to the all-``null``
+        summary the API really returns for a successful analysis job — the exact
+        shape that makes a careless agent report "empty".
+        """
+        job = self._require_job(task_token)
+        folder = f"{task_token}/{kind}/1-0"
+        url = self.add_result_file(f"{folder}/{name}", content)
+        ext = splitext(name)[1].lower().lstrip(".")
+        job.texts.append(
+            {
+                "url": f"{RESULT_BASE_URL}/{folder}",
+                "storage": {"names": {ext: name}},
+                "meta": meta if meta is not None else {"categories": None, "result": None},
+            }
+        )
+        return url
+
     def register_respx(self, router: respx.MockRouter, base_url: str) -> None:
         """Attach this fake to all POSTs under ``base_url`` (form-encoded bodies)."""
         base = base_url.rstrip("/")
@@ -212,6 +327,22 @@ class FakeQencode:
         # ``get_job_status_detailed`` can follow it in unit tests.
         router.post(url=re.compile(r"^https://fake\.qencode\.test/status/.*")).mock(
             side_effect=master_handler
+        )
+
+        def result_handler(request: httpx.Request) -> httpx.Response:
+            path = urlparse(str(request.url)).path
+            self.calls.append(RecordedCall(path=path, data={}))
+            key = path.removeprefix("/results/")
+            entry = self.result_files.get(key)
+            if entry is None:
+                return httpx.Response(404, text=f"no such result file: {key}")
+            body, content_type = entry
+            return httpx.Response(200, text=body, headers={"content-type": content_type})
+
+        # Result FILES are GETs, not POSTs, and sit on the storage host rather
+        # than the API base — the surface ``fetch_job_result`` reads.
+        router.get(url=re.compile(r"^https://fake\.qencode\.test/results/.*")).mock(
+            side_effect=result_handler
         )
 
     def handle(
@@ -280,37 +411,52 @@ class FakeQencode:
         }
 
     def _status(self, data: dict[str, Any]) -> dict[str, Any]:
-        task_token = data.get("task_tokens", "")
-        job = self.jobs.get(task_token)
-        if not job:
-            if self._catalog is not None:
-                return self._catalog.unknown_status_body()
+        raw = data.get("task_tokens", "")
+        tokens = [t.strip() for t in str(raw).split(",") if t.strip()]
+        if not tokens:
             return {
                 "error": 0,
                 "statuses": {
-                    task_token: {
+                    str(raw): {
                         "status": "error",
                         "error": 13,
                         "error_description": "unknown task_token",
                     }
                 },
             }
-
-        if job.status not in TERMINAL_STATUSES:
-            polls = self._status_polls.get(task_token, 0) + 1
-            self._status_polls[task_token] = polls
-            if polls >= self.auto_complete_after_polls:
-                job.status = JobStatus.COMPLETED
-                job.percent = 100
-                if self._catalog is None:
-                    job.videos = [{"url": f"https://fake.qencode.test/out/{task_token}.mp4"}]
-            else:
-                job.status = JobStatus.PROCESSING
-                job.percent = min(90, polls * 40)
-
-        if self._catalog is not None:
+        if self._catalog is not None and len(tokens) == 1:
+            job = self.jobs.get(tokens[0])
+            if not job:
+                return self._catalog.unknown_status_body()
+            self._advance_job(job)
             return self._catalog.status_body(job)
+        return {
+            "error": 0,
+            "statuses": {token: self._status_one(token) for token in tokens},
+        }
 
+    def _advance_job(self, job: Job) -> None:
+        if job.status in TERMINAL_STATUSES:
+            return
+        polls = self._status_polls.get(job.task_token, 0) + 1
+        self._status_polls[job.task_token] = polls
+        if polls >= self.auto_complete_after_polls:
+            job.status = JobStatus.COMPLETED
+            job.percent = 100
+            self._seed_completed_artifacts(job)
+        else:
+            job.status = JobStatus.PROCESSING
+            job.percent = min(90, polls * 40)
+
+    def _status_one(self, task_token: str) -> dict[str, Any]:
+        job = self.jobs.get(task_token)
+        if not job:
+            return {
+                "status": "error",
+                "error": 13,
+                "error_description": "unknown task_token",
+            }
+        self._advance_job(job)
         status_obj: dict[str, Any] = {
             "status": job.status.value,
             "percent": job.percent,
@@ -320,7 +466,7 @@ class FakeQencode:
             "warnings": [],
             "images": [],
             "audios": [],
-            "texts": [],
+            "texts": job.texts,
             "api_version": "v1",
             "status_url": f"https://fake.qencode.test/status/{task_token}",
         }
@@ -328,11 +474,7 @@ class FakeQencode:
             # Numeric-valued fields the upstream serialises as STRINGS.
             status_obj["duration"] = "5.759"
             status_obj["source_size"] = "2.71626"
-
-        return {
-            "error": 0,
-            "statuses": {task_token: status_obj},
-        }
+        return status_obj
 
     def _detailed_status(self, task_token: str) -> dict[str, Any]:
         """Master-``status_url`` response: current job state with richer videos.
@@ -370,7 +512,7 @@ class FakeQencode:
             "warnings": [],
             "images": [],
             "audios": [],
-            "texts": [],
+            "texts": job.texts,
             "api_version": "v1",
             "status_url": f"https://fake.qencode.test/status/{task_token}",
         }
@@ -378,6 +520,26 @@ class FakeQencode:
             status_obj["duration"] = "5.759"
             status_obj["source_size"] = "2.71626"
         return {"error": 0, "statuses": {task_token: status_obj}}
+
+    def _seed_completed_artifacts(self, job: Job) -> None:
+        """Fill in the artifacts a job that just auto-completed carries.
+
+        An analysis output (``video_intelligence``, ``ai_detection``,
+        ``speech_to_text``, ``metadata``, ``vmaf``) returns its answer as a FILE
+        listed in ``texts[]`` and produces no video at all. Handing such a job
+        an .mp4 with an empty ``texts[]`` is a state the real API cannot reach,
+        and an agent that sees it reasonably concludes the analysis never ran —
+        which turned into a false L4 failure rather than a real finding.
+        """
+        artifacts = _analysis_artifacts(job.query)
+        if not artifacts:
+            if self._catalog is None:
+                job.videos = [{"url": f"https://fake.qencode.test/out/{job.task_token}.mp4"}]
+            return
+        if job.texts:  # a test / eval case seeded its own file — leave it alone
+            return
+        for output, name, body in artifacts:
+            self.add_text_output(job.task_token, kind=output, name=name, content=body)
 
     def _require_job(self, task_token: str) -> Job:
         job = self.jobs.get(task_token)

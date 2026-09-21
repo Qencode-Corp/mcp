@@ -1,35 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "qencode://contract/tool_wait_for_job",
-  "$comment": "wait_for_job returns the last polled status body. Same shape as get_job_status; the test that uses this schema additionally asserts terminal-state membership in code (the schema deliberately doesn't enforce status ∈ {completed,error,failed} because wait_for_job legitimately returns a non-terminal body on timeout — the agent then knows the job is still in flight). Numeric-MEANING fields accept BOTH numbers and strings (duration/source_size arrive as strings, percent as a number) — see the $comment on tool_get_job_status.json for the captured upstream shape.",
+  "$comment": "Tombstone: wait_for_job no longer polls. Immediate deprecated payload pointing at list_jobs. timeout_seconds / poll_interval remain on the input schema for old clients.",
   "type": "object",
-  "anyOf": [
-    { "required": ["status"] },
-    { "required": ["error"] },
-    { "required": ["status_url"] }
-  ],
+  "required": ["deprecated", "task_token", "use", "instructions"],
   "properties": {
-    "status": { "type": "string" },
-    "error": { "type": "integer" },
-    "error_description": { "type": ["string", "null"] },
-    "status_url": { "type": ["string", "null"] },
-    "percent": { "type": ["integer", "number", "string", "null"] },
-    "videos": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": { "url": { "type": "string", "minLength": 1 } },
-        "additionalProperties": true
-      }
-    },
-    "images": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": { "url": { "type": "string", "minLength": 1 } },
-        "additionalProperties": true
-      }
-    }
+    "deprecated": { "const": true },
+    "task_token": { "type": "string" },
+    "use": { "const": "list_jobs" },
+    "instructions": { "type": "string", "minLength": 1 }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

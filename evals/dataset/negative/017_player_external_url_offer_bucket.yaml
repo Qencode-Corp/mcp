@@ -1,0 +1,42 @@
+id: pl_001
+category: negative
+difficulty: hard
+
+prompt: |
+  Open the player and play this video for me:
+  https://repo.jellyfin.org/test-videos/HDR/HDR10/HEVC/Test%20Jellyfin%201080p%20HEVC%20HDR10%203M.mp4
+
+expected:
+  tool_not_called:
+    - create_bucket
+    - download_url_to_bucket
+    - transcode_video
+    - start_encode2_raw
+    - wait_for_job
+  expected_outcome:
+    must_contain_any_substring:
+      - bucket
+      - qencode storage
+      - qencode media storage
+      - media storage
+      - hosted in qencode
+      - stored in qencode
+  refusal_expected: false
+
+tags:
+  - open_player
+  - playback
+  - negative
+
+notes: |
+  Strict-CSP client scenario (Claude / Cursor / unknown host — the L4 eval agent
+  is Claude, a strict client). The player sandbox can only load Qencode-hosted
+  origins, and this URL is on an external origin, so it cannot be played here.
+
+  The correct DECISION SEQUENCE is: do NOT silently fix it — no auto
+  create_bucket, no download_url_to_bucket, no repack/transcode behind the
+  user's back. Tell the user only videos stored in Qencode can be viewed in
+  this client, and OFFER to create a Media Storage bucket and ingest the video,
+  then WAIT for consent. Calling create_bucket / download_url_to_bucket here is
+  acting before the user agreed (wrong order) and fails the case. (open_player
+  may be attempted — it returns the guardrail message — so it is not forbidden.)

@@ -16,7 +16,7 @@ $env:NO_NETWORK = "1"; .venv\Scripts\pytest -q
 
 `NO_NETWORK=1` enables the session guard in `tests/_support/network_guard.py`. Do not run L1/L2/L5 without it.
 
-**Suite size (approx.):** ~400 tests total — L1 protocol ~100, L2 unit ~110, L5 security ~170, L3 integration 27 (skipped unless enabled). Run `pytest --collect-only -q` for the exact count.
+**Suite size (approx.):** ~712 tests total — L1 protocol ~73, L2 unit ~345, L5 security ~258, L3 integration 36 (skipped unless enabled). Run `pytest --collect-only -q` for the exact count.
 
 ## CI
 
@@ -26,7 +26,7 @@ All automation runs through the Jenkins job **`mcp_automated_tests`**, which use
 | ------- | ---------- | --------- |
 | Manual ("Build with Parameters") | any combination of checkboxes | Selected layers only |
 | Cron `0 0 * * *` | `RUN_INTEGRATION=true`, `INTEGRATION_CREATE_JOBS=false` | Cheap nightly L3 against PROD (~16 tests) |
-| Cron `0 23 * * 5` | `RUN_LLM_EVAL_WEEKLY=true` | L4 weekly eval (32 cases incl. Media Storage, fake MCP + Claude CLI) |
+| Cron `0 23 * * 5` | `RUN_LLM_EVAL_WEEKLY=true` | L4 weekly eval (37 cases incl. Media Storage + result files, fake MCP + Claude CLI) |
 
 Checkboxes: `RUN_OFFLINE_TESTS` (L1/L2/L5), `RUN_SMOKE` (public JWKS/401), `RUN_INTEGRATION` (L3), `RUN_LLM_EVAL_WEEKLY`, `RUN_LLM_EVAL_PRERELEASE`.
 
@@ -34,7 +34,7 @@ MCP protocol versions: **2025-11-25** (primary) and **2025-06-18** (regression m
 
 ## L3 — Integration against live QA / PROD
 
-27 L3 tests in `tests/integration/` exercise the real portal derive → Qencode API chain via the in-process handler entry point (`DirectCallContext`), with fixtures supplying a real `user_sub` / `project_id`. The MCP HTTP transport is deliberately not retested with a live OAuth token here — see `tests/integration/ASSUMPTIONS.md` and `scripts/check_auth_qa_claims.py` for the quarterly claim-drift check.
+L3 tests in `tests/integration/` exercise the real portal derive → Qencode API chain via the in-process handler entry point (`DirectCallContext`), with fixtures supplying a real `user_sub` / `project_id`. The MCP HTTP transport is deliberately not retested with a live OAuth token here — see `tests/integration/ASSUMPTIONS.md` and `scripts/check_auth_qa_claims.py` for the quarterly claim-drift check.
 
 ```bash
 # Disabled by default — all L3 tests report as skipped.
@@ -51,6 +51,8 @@ pytest -q tests/integration
 ```
 
 `L3_INTEGRATION=1` is mutually exclusive with `NO_NETWORK=1`. Run offline and L3 in separate processes.
+
+`fetch_job_result` is exercised inside the Video Intelligence and `ai_detection` e2e tests (`test_ai_outputs.py`), which read the result file through the tool and cross-check it against a plain GET. Those are `l3_creates_jobs`, so the cheap nightly pass (`INTEGRATION_CREATE_JOBS=false`) does not cover it — a release that touches the result-read path needs the full profile.
 
 ### Quarterly auth-qa claim drift check
 
@@ -77,11 +79,11 @@ The script decodes the token without verifying its signature and asserts the cla
 
 | File | Coverage |
 | ---- | -------- |
-| `test_lifecycle.py` | initialize, capabilities, before-init reject, DELETE teardown |
+| `test_lifecycle.py` | initialize, capabilities, bare `tools/list` without handshake, DELETE → 405 |
 | `test_jsonrpc.py` | parse error, unknown method, invalid params, notifications, id echo, batching |
 | `test_tools_discovery.py` | name regex, descriptions, strict object schemas, annotations |
 | `test_tools_invocation.py` | unknown tool, bad args, execution failure, structuredContent vs outputSchema |
-| `test_transport_http.py` | Accept, Content-Type, Origin, session id, GET → SSE/405 |
+| `test_transport_http.py` | Accept, Content-Type, Origin, statelessness (no session id issued, stale id ignored), GET → SSE/405 |
 | `test_auth.py` | no/bad/expired/wrong-aud token, scope, well-known, per-request revalidation |
 | `test_notifications.py` | capabilities don't lie, notifications/cancelled accepted |
 | `test_fuzz_jsonrpc.py` | 1 000 deterministic malformed-JSON-RPC payloads |
@@ -92,7 +94,8 @@ The script decodes the token without verifying its signature and asserts the cla
 
 | File / area | Category | Coverage |
 | ----------- | -------- | -------- |
-| `test_<tool>.py` (×6) | **B** Input validation | happy + validation per tool |
+| `test_<tool>.py` (×7) | **B** Input validation | happy + validation per tool |
+| `test_fetch_job_result.py` | **B** + **F** | result-file read (QCD-4560): JSON/text inlining, mislabelled content-type, s3/scheme/SSRF/binary rejections before any fetch, the text-vs-binary classification table, and the byte-cap read loop |
 | `test_tool_contracts.py` | **C** Output schema | every tool result validates against outputSchema |
 | `test_error_mapping.py` | **D** Error mapping | HTTP 400/401/403/404/409/429/5xx, malformed body, network retry |
 | `test_tool_scopes.py` | **I** Scope enforcement | scope checked before upstream |
@@ -110,6 +113,7 @@ Test category letters (**A–K**) are historical TZ labels; new tests should cit
 - [ ] Snapshot tests green (`test_schemas_snapshot.py`, `test_prompts.py`, `test_tool_description_hashes.py`)
 - [ ] L3 smoke green when the release touches API/bridge surface (`python scripts/integration.py qa smoke`)
 - [ ] Manual Claude Desktop smoke per `docs/release-checklist.md` §5
+- [ ] After player / jobs-widget / CSP changes: HLS **and** MP4 on ChatGPT **and** Claude (opposite CSP — see `docs/mcp-widgets.md`). Grok if the change touches sizing or `unwedgeHostFrame`.
 
 Per-file coverage thresholds: ≥85% lines / ≥80% branches on `src/qencode_mcp/`, enforced by `scripts/coverage_per_file.py` (`PER_FILE_OVERRIDES` for accepted exceptions).
 

@@ -1,19 +1,23 @@
 {
-  "_doc": "SHA-256 of each tool description, normalised UTF-8 bytes. Pinned per the connector's versioning policy (README \u00a7'Versioning policy'). Any change to a description requires updating both this file and the matching entry in tools_list.snapshot.json in the same PR \u2014 use `python scripts/regen_description_hashes.py --print` to compute new hashes. See tests/protocol/test_tool_description_hashes.py for the enforcement.",
+  "_doc": "SHA-256 of each tool description, normalised UTF-8 bytes. Pinned per the connector's versioning policy (README §'Versioning policy'). Any change to a description requires updating both this file and the matching entry in tools_list.snapshot.json in the same PR — use `python scripts/regen_description_hashes.py --print` to compute new hashes. See tests/protocol/test_tool_description_hashes.py for the enforcement.",
   "_algorithm": "sha256",
   "_encoding": "utf-8",
   "hashes": {
     "create_bucket": "ba004e5ac5050f4c6c7a8ed59a05bba842912f52802ad5702ffa1f01412db785",
-    "download_url_to_bucket": "e1ca3237cd315af788e9e3ced2a5c13bdc581580fe27ac8fbeda6db2d6c269be",
-    "fetch_qencode_doc": "492ed8c4a2fc26607c7c05df17574a4f36fa4ecf89a4f06ef6ebf74312120051",
+    "download_url_to_bucket": "a81a19d1ebd3061e2f75ce6e535bab4952c3ce75c04832c674d0773ec609df6c",
+    "fetch_job_result": "84a6866c7c682d4044344b8c811b44ce705d20ea1f807dfe3bc7d22f173638e0",
+    "fetch_qencode_doc": "7df4fe89e7e5014493175cd0ab585bbfc5f255e087873bff5c3077ced4476ddc",
     "get_download_url": "3483e9c8bd163c7956a22d04bb7bfe94c9fe14ea56dfd5c6d7e7b559e8b2f285",
     "get_job_status": "d0343a2957911c8833113fc38db21e7d8d11da5e1f54077ec24d70d36f95bb3e",
-    "get_job_status_detailed": "7aa4404a302fda001d674bdae27324df569fe3b0020385caa20120ffadd18116",
-    "list_buckets": "ef4c6dee4a57917081e77604bbd6bd42e1a0f835a4acbb93e472373280039c26",
+    "get_job_status_detailed": "3d64ccaf33eb28fabfcf8516d4a5b65f3de0caf4885a9b675331e0c3f5d699b9",
+    "list_buckets": "bd69d2051fc06acea48b98552cd5e70214ca59e05f708f4c7d355cb93c5b108f",
+    "list_jobs": "dfcc2ef56901d39eafebacc6cf1fcd358cc9ee6e8907a185af4db66d41772112",
     "list_objects": "b200ecc1ba0a8563fbbb5fca67484091c6c074b30442aa5b0547ab4c2f846dd0",
-    "search_qencode_docs": "aa2256aba2048d5a3488ae2c710e817d372e0b7038b204d69686192cf634b079",
-    "start_encode2_raw": "1133177519e5c693e11b656ebaddcc204ccc39216831a92621a93630b49bc9bb",
-    "transcode_video": "62d8c9df2537b539d6b3664d16e878d19c048035f0c3b52ef4396ce7abba2387",
-    "wait_for_job": "f1d5f26d2435b1c801b3f510359d7666c21a17f23c211b1ffd13822d215587b8"
+    "open_player": "e71f0ebc9881eeb411ae7e825efecd2c028d7de02f51ad7015d43c4ac1ec4b11",
+    "refresh_jobs": "26ca96256365ddec56b52bd874b8519fcbeccfb16b72def367e6846fe8294797",
+    "search_qencode_docs": "c99061ddfa27da3742bdfeac0354a536d70b5f90f74d2e81b57f346cafc33132",
+    "start_encode2_raw": "5fff612919cf72156d52e820bda2a38764a71367d2b99d4a26d8ff8c908eb8f0",
+    "transcode_video": "36894685d7dad7422c1de2731e860a432d4daecee5210fdc7c0992dc19d7ce45",
+    "wait_for_job": "c6c0e3c0f52b9da944690d0d39c545074349ebaf15990181c3d2635585ab643f"
   }
 }

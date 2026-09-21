@@ -79,6 +79,21 @@ class McpStreamableClient:
         else:
             self._http.headers.pop("Authorization", None)
 
+    def set_user_agent(self, user_agent: str | None) -> None:
+        """Set the ``User-Agent`` the server sees on every subsequent request.
+
+        Under stateless HTTP this is the ONLY per-request host signal — the
+        server keeps no session, so ``clientInfo`` from ``initialize`` is not
+        available to later ``tools/call`` requests. Host-gated behavior
+        (``open_player``'s CSP policy and nested-embed decision) therefore has
+        to be driven from here, using the real strings hosts send:
+        ``openai-mcp/1.0.0``, ``Claude-User``, ``Cursor/<version> (<platform>)``.
+        """
+        if user_agent:
+            self._http.headers["User-Agent"] = user_agent
+        else:
+            self._http.headers.pop("User-Agent", None)
+
     async def close(self) -> None:
         await self._http.aclose()
 
@@ -149,6 +164,7 @@ class McpStreamableClient:
         self,
         *,
         protocol_version: str | None = None,
+        client_info: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         version = protocol_version or self._protocol_version
         response = await self.request(
@@ -156,7 +172,7 @@ class McpStreamableClient:
             {
                 "protocolVersion": version,
                 "capabilities": {},
-                "clientInfo": {"name": "qencode-mcp-test", "version": "0.0.0"},
+                "clientInfo": client_info or {"name": "qencode-mcp-test", "version": "0.0.0"},
             },
             request_id=1,
         )

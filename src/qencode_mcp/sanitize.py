@@ -65,6 +65,18 @@ WRAP_FIELDS: frozenset[str] = frozenset(
         "error_message",  # variant key seen in some endpoints
         "payload",  # user-supplied opaque string echoed in callbacks / status
         "filename",  # filename Qencode derived from the source URL
+        # Jobs-list widget rows: ``error`` / ``warning`` copy untrusted status
+        # text into the card payload (and into the agent context).
+        "error",
+        "warning",
+        # QCD-4560: the raw text of a fetched job result file (VI / STT / …).
+        # This is the *canonical* indirect-prompt-injection surface — the whole
+        # point of ``fetch_job_result`` is to feed a result file into the agent,
+        # and a hostile source (or a `custom`/`description` VI verdict echoing
+        # attacker text) can smuggle instructions here. Distinct key from the
+        # trusted ``content`` returned by ``fetch_qencode_doc`` so only the
+        # untrusted body gets wrapped.
+        "result_content",
     }
 )
 

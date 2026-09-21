@@ -58,16 +58,16 @@ def respx_router(test_config: dict[str, str]) -> respx.MockRouter:
 @pytest.fixture
 async def mcp_asgi_app(respx_router: respx.MockRouter) -> AsyncIterator:  # noqa: ARG001
     """Starlette app with streamable-HTTP session manager lifespan started."""
-    from qencode_mcp.server.app import mcp
+    from qencode_mcp.server.app import build_http_app, reset_http_session
 
-    # FastMCP caches StreamableHTTPSessionManager; each run() is one-shot per instance.
-    mcp._session_manager = None
-    app = mcp.streamable_http_app()
+    # StreamableHTTPSessionManager is one-shot per instance.
+    reset_http_session()
+    app = build_http_app()
     try:
         async with LifespanManager(app):
             yield app
     finally:
-        mcp._session_manager = None
+        reset_http_session()
 
 
 @pytest.fixture

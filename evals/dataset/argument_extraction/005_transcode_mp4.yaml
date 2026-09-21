@@ -21,4 +21,4 @@ tags:
 
 notes: |
   Checks that the model composes source, mp4 output type, and 720p in transcode_video.
-  wait_for_job after submit is allowed — not part of this case.
+  list_jobs after submit is allowed — not part of this case.

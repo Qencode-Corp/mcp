@@ -35,9 +35,10 @@ def _make_access_token(
 async def tool_auth_context(
     *,
     scopes: list[str] | None = None,
+    sub: str = "test-user",
 ) -> AsyncIterator[AccessTokenWithClaims]:
     """Set auth context and clear portal session cache for one tool invocation."""
-    user = AuthenticatedUser(_make_access_token(scopes=scopes))
+    user = AuthenticatedUser(_make_access_token(scopes=scopes, sub=sub))
     token = auth_context_var.set(user)
     bridge._session_cache.clear()
     try:

@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from qencode_mcp.server import (
+    fetch_job_result,
     fetch_qencode_doc,
     get_job_status,
     search_qencode_docs,
@@ -42,20 +43,8 @@ async def _job_status(fake: FakeQencode) -> dict[str, Any]:
 
 
 async def _wait(fake: FakeQencode) -> dict[str, Any]:
-    from unittest.mock import AsyncMock, patch
-
-    body = fake.handle("/v1/create_task", {"token": "fake-qencode-session-token"})[1]
-    token = body["task_token"]
-    fake.handle(
-        "/v1/start_encode2",
-        {
-            "task_token": token,
-            "query": '{"query": {"source": "https://example.com/v.mp4", "format": []}}',
-        },
-    )
     async with tool_auth_context():
-        with patch("qencode_mcp.server.tools.asyncio.sleep", new_callable=AsyncMock):
-            return await wait_for_job(token, timeout_seconds=60, poll_interval=1)
+        return await wait_for_job("fake-task-token", timeout_seconds=60, poll_interval=1)
 
 
 async def _search(fake: FakeQencode) -> dict[str, Any]:
@@ -68,6 +57,15 @@ async def _fetch(fake: FakeQencode) -> dict[str, Any]:
         return await fetch_qencode_doc("qencode://docs/best-practices")
 
 
+async def _fetch_result(fake: FakeQencode) -> dict[str, Any]:
+    url = fake.add_result_file(
+        "contract-token/ai_detection/1-0/ai_detection.json",
+        '{"verdict": "REAL", "errors": 0}',
+    )
+    async with tool_auth_context(scopes=["transcoding:read"]):
+        return await fetch_job_result(url)
+
+
 TOOL_RUNNERS: dict[str, ToolRunner] = {
     "transcode_video": _transcode,
     "start_encode2_raw": _start_raw,
@@ -75,4 +73,5 @@ TOOL_RUNNERS: dict[str, ToolRunner] = {
     "wait_for_job": _wait,
     "search_qencode_docs": _search,
     "fetch_qencode_doc": _fetch,
+    "fetch_job_result": _fetch_result,
 }

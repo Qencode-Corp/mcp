@@ -20,7 +20,7 @@ The schema field's `data_type` is `"json"`, which suggests the inner object is e
 
 ## 2. `status_url` points at a master endpoint
 
-`/v1/start_encode2` returns a `status_url` that targets a specific master host (e.g. `https://<master-host>.qencode.com/v1/status`). The docs note: "always get job status using the endpoint specified as last value returned in `status_url`."
+`/v1/start_encode2` returns a `status_url` that targets a specific master host (e.g. `https://prod-nyc3-1-api-do.qencode.com/v1/status`). The docs note: "always get job status using the endpoint specified as last value returned in `status_url`."
 
 In practice the public `https://api.qencode.com/v1/status` endpoint also works for basic polling, but for production code you should follow `status_url` — the master is authoritative and avoids a routing hop.
 
@@ -48,7 +48,8 @@ Everything about `destination` (per-provider params, omitted-destination behavio
 
 - Omitting `destination` puts outputs in **24-hour temp storage** — files vanish.
 - The `permissions` field is documented as "S3 only" but is **rejected by Qencode S3 and Cloudflare R2**. Don't include it for those backends.
-- **`destination.url` must NOT end with a trailing `/`** — see §14 below.
+- **`destination.url` must NOT end with a trailing `/`** — see §6a below.
+- **Qencode Media Storage is `s3://<region>.s3.qencode.com/<bucket>/…`**, region from `list_buckets` — see §6b below. `s3://<bucket>/…` is not that.
 
 ## 6a. `destination.url` must not end with a trailing slash
 
@@ -66,9 +67,24 @@ The API rejects any `destination.url` that ends in `/`, **at submit time**, for 
 
 This is easy to hit on HLS/DASH because a folder prefix *feels* like it should end in `/`. It must not. If you are composing from an older recipe snippet that shows a trailing slash, strip it.
 
+## 6b. Media Storage destination is `s3://<region>.s3.qencode.com/<bucket>/…`
+
+Two composition mistakes look like a missing bucket. Neither is.
+
+**Short form `s3://<bucket>/<key>`** — the API treats this as generic S3 and rejects it at submit (`'key'` / `'secret'` key is required; this MCP surfaces that as a tool `error` instead of opaque error 19). It is **not** a Qencode Media Storage URL, even when `<bucket>` is a name from `list_buckets`.
+
+**Wrong region on the regional host** — `s3://us-west.s3.qencode.com/my-eu-bucket/out.mp4` when `list_buckets` says `eu-central`. Submit succeeds, encode reaches 100%, save fails with `No such bucket` (the error may show `b2://<bucket>/…` — that is the encoder's internal us-west backend, not a protocol you sent). Take `<region>` from `list_buckets` / `create_bucket`. Do not copy `us-west` from a recipe and do not copy the region from a `*.media-storage.<region>.qencode.com` source URL.
+
+**Right:**
+```json
+"destination": { "url": "s3://eu-central.s3.qencode.com/my-eu-bucket/out.mp4" }
+```
+
+This MCP rejects the short form at `transcode_video` / `start_encode2_raw`. It cannot rewrite a wrong region — you must read `list_buckets`. See `qencode://docs/storage`.
+
 ## 7. `encoder_version: 2` is the right default
 
-`query.encoder_version` accepts `1` or `2`. **Always set `2`** unless the user explicitly needs a V1-only feature (notably VMAF and stitching). V1 has caused audio-out-of-sync output in production and lacks per-title encoding, AV1, and advanced HLS/DASH packaging. See `qencode://docs/best-practices` §1.
+`query.encoder_version` accepts `1` or `2`. **Always set `2`** unless the user explicitly needs a V1-only feature (currently VMAF). Stitch jobs use v2. V1 has caused audio-out-of-sync output in production and lacks per-title encoding, AV1, and advanced HLS/DASH packaging. See `qencode://docs/best-practices` §1.
 
 `transcode_video` sets `encoder_version` automatically when omitted. `start_encode2_raw` does not — the agent must add it.
 
@@ -82,9 +98,16 @@ Bad output format 'smart_thumbnail'
 
 The format name is valid — the v1 encoder simply doesn't implement it. Use `transcode_video` (auto-injects v2) or set `"encoder_version": 2` explicitly in `start_encode2_raw`.
 
-## 9. Polling cadence
+## 9. Don't poll `/v1/status` from the agent
 
-The `/v1/status` endpoint is rate-limited per project. The `qencode-mcp` `wait_for_job` tool polls at a **fixed** interval (`poll_interval`, default 5s, floored at 1s) until the job reaches a terminal state, the `timeout_seconds` deadline passes, or the `MAX_POLLS` ceiling (720 iterations ≈ 1h at the 5s default) is hit. It does **not** ramp the interval up over time — if you want a longer cadence for very long jobs, pass a larger `poll_interval`. If you poll `/v1/status` yourself, keep a comfortable interval (≥5s) to stay under the rate limit.
+The `/v1/status` endpoint is rate-limited per project. After you submit a job,
+call `list_jobs` in the same reply — the jobs card refreshes itself about every
+5s while any row is still in flight. Do **not** hand-roll a repeated
+`get_job_status` loop: that snapshot has no stop condition. Use `get_job_status`
+/ `get_job_status_detailed` only for a single on-demand snapshot. If a listed
+job is already Done: `open_player` for playable video, `fetch_job_result` for
+json/txt (give the user the URL and the extracted content). If you hit
+`/v1/status` yourself (direct API), keep a comfortable interval (≥5s).
 
 ## 10. Callbacks fire on each subtask only if you ask
 
@@ -113,7 +136,126 @@ Requires `encoder_version: 2`. `source` must be `https://` (not `s3://` or `tus:
 
 | Mode | Minimum | Maximum |
 |------|---------|---------|
-| `description`, `categorization`, `moderation`, `custom` | **10 seconds** | 2 hours |
+| `description`, `categorization`, `moderation`, `custom` | **4 seconds** | 1 hour |
 | `search` | **4 seconds** | 4 hours |
 
-Clips below the minimum (e.g. `sample-5s.mp4` at ~5.8 s with `mode: description`) fail with the generic `Unable to process video file` — not a clear “too short” message. Run a `metadata` job or ask the user for duration; refuse/warn instead of submitting. See `qencode://recipe/video_intelligence`.
+Clips below the minimum fail with the generic `Unable to process video file` — not a clear “too short” message. `sample-5s.mp4` (~5.8 s) now clears the 4 s floor for `description`. Sources longer than **1 hour** must be trimmed or split before non-search modes. Run a `metadata` job or ask the user for duration; refuse/warn instead of submitting. See `qencode://recipe/video_intelligence`.
+
+## 14. AI Upscaling is `format[].ai_upscale`, not `query.upscale`
+
+Legacy `query.upscale: 1` only allows **plain** resize above the source dimensions. **AI Upscaling** is a different feature:
+
+- Set `ai_upscale: 1` (and optional `ai_upscale_mode`) on the **format** object
+- Requires `encoder_version: 2`
+- Only `mp4`, `advanced_hls`, `advanced_dash`
+- Must set `width` and/or `height` (do not rely on `resolution` alone)
+- Mode limits: `standard` / `premium` → longest side ≤ 16384; `max` → total pixels ≤ 14,745,600
+
+See `qencode://recipe/ai_upscaling`.
+
+## 15. Analysis / transcript results live in a FILE — read it with `fetch_job_result`
+
+Several outputs put the real answer in a **file**, not in the `/v1/status`
+payload: `video_intelligence` (`description.json` / `categorization.json` /
+`moderation.json` / `custom.json` / `search.json`), `ai_detection`
+(`ai_detection.json`), `vmaf` (scores `.json`), `metadata` (ffprobe `.json`),
+and `speech_to_text` (`transcript.txt`, `timestamps.json`, `subtitles.srt`,
+`subtitles.vtt`, plus `-<lang>` translations).
+
+**`texts[].meta` is not the answer.** Fields like `meta.categories`,
+`meta.description`, `meta.result`, `meta.verdict` often come back **`null`
+even on a fully successful job**. Status keeps only a light summary for
+cheap polling; the structured deliverable is written to the result file.
+Never report "empty"/"null" from `meta` alone.
+
+**Canonical file URL:**
+```
+file_url = texts[i].url.rstrip("/") + "/" + texts[i].storage.names.<type>
+```
+Examples: `…/categorization.json`, `…/ai_detection.json`, `…/transcript.txt`,
+`…/timestamps.json`, `…/subtitles.srt`, `…/subtitles.vtt`. Some single-file
+outputs (`metadata`, `ai_detection`, `vmaf`) may already expose a full `.json`
+URL in `texts[]` / `videos[]` — use that as-is.
+
+**Read that file with the `fetch_job_result` tool, not a generic web fetch.**
+The file lands in Qencode storage whose bare bucket domain answers `robots.txt`
+with a `403` and sits behind Cloudflare bot management, so some clients' built-in
+fetchers fail with a silent "failed to fetch" on a URL that opens fine in a
+browser. `fetch_job_result` fetches it **server-side** (past those barriers) and
+returns the parsed `result_json` plus raw `result_content`. Give the user
+BOTH the file URL and a summary of that content. It accepts only
+`https://` text/JSON URLs — for an `s3://` result URL (a bucket destination),
+call `get_download_url(bucket, key)` first and pass the resulting https URL. For
+binary media (mp4/jpg/…) don't use this tool — hand the URL to the user or use
+`get_download_url`.
+
+## 16. VR Mode (`vr_mode`) ≠ 360 metadata injection
+
+Two different “VR / 360” features — pick by intent:
+
+| Intent | Parameter | Recipe |
+|--------|-----------|--------|
+| Flatten VR180/360 stereoscopic → **flat 2D** | `vr_mode: 1` on format (or on each `stream[]` for HLS/DASH) | `qencode://recipe/vr_mode` |
+| Keep immersive + embed spatial tags for VR players | `inject_360_metadata` | `qencode://recipe/vr_360` |
+
+- Requires `encoder_version: 2`
+- Do not combine both on the same output
+- Source for flatten: SBS or top-bottom stereo, aspect ~1.8–2.2, equirectangular or fisheye
+
+## 17. HLS / DASH without `stream[]` is rejected at submit
+
+`advanced_hls`, `advanced_dash`, `webm_dash`, and `hls_audio` are **not** a drop-in `output` swap on the MP4 shape. They require a non-empty `stream[]` array; encode params (`video_codec`, `resolution`, `audio_codec`, …) go on each stream object, not on the format object.
+
+**Wrong** — rejected at submit as opaque `Qencode error 19: Unknown error` (portal: *"Stream object should be specified for HLS or DASH output."*):
+```json
+{"query": {"source": "...", "encoder_version": 2, "format": [{"output": "advanced_hls"}]}}
+```
+
+**Right** — at least one stream object (full ladder in `qencode://recipe/hls_abr`):
+```json
+{
+  "output": "advanced_hls",
+  "segment_duration": 6,
+  "stream": [
+    {
+      "video_codec": "libx264",
+      "audio_codec": "libfdk_aac",
+      "resolution": 720,
+      "framerate": "30",
+      "keyframe": "60",
+      "optimize_bitrate": 1,
+      "audio_bitrate": 128
+    }
+  ]
+}
+```
+
+This MCP rejects the bare form at the `transcode_video` / `start_encode2_raw` boundary (before `/v1/start_encode2`) and points at the recipe. If you still see error 19 on an HLS/DASH job, compare the payload to `qencode://recipe/hls_abr` rather than assuming a backend outage.
+
+## 18. HTML overlay uses `logo.source`, not a separate output
+
+Animated HTML/CSS overlays are **not** a new `output` type. Point `format[].logo.source` at a public HTML URL (same `logo` object as a PNG watermark). Set `width` / `height` for the render viewport. See `qencode://recipe/watermark_logo`.
+
+Do **not** tell the user Qencode cannot burn HTML — that was true of the old image-only recipe, not the API.
+
+## 19. Smart crop ≠ `resize_mode: "crop"`
+
+`smart_crop: 1` is subject-aware reframing (needs `aspect_ratio` like `"9:16"`, encoder v2, `mp4` / `advanced_hls` / `advanced_dash` only). `resize_mode: "crop"` is a static letterbox/crop. Do not substitute one for the other. See `qencode://recipe/smart_crop`.
+
+## 20. Forensic watermark ≠ image / HTML `logo`
+
+`forensic_watermark` (DoveRunner, `advanced_hls` only) embeds an invisible A/B session ID for leak tracing. It is not a visible logo. Visible branding stays on `logo` (`qencode://recipe/watermark_logo`). See `qencode://recipe/drm_forensic_watermark`.
+
+## 21. Thumbnail grab is `time` or `frame_number`, not `start_time`
+
+`output: "thumbnail"` needs one of:
+
+- `time` — fraction of duration in **0.0–1.0** (`0` first frame, `0.5` midpoint, `1` last). Official docs: *Moment in video (% from video duration)*.
+- `frame_number` — absolute frame index. Wins if both are set.
+
+Official tutorial: [Create thumbnails](https://docs.qencode.com/tutorials/transcoding/thumbnails/).
+
+`start_time` is **clip trim** (with `duration`), the same field used on MP4/STT. It does not pick the poster. `{"output": "thumbnail", "start_time": 51}` fails with *Either 'time' or 'frame_number' field must be specified for output 'thumbnail'*.
+
+To grab second N, convert `time = N / source_duration` (run a `metadata` job if duration is unknown). Do not put seconds in `time` either — values outside 0–1 fail with opaque error 19. This MCP rejects a thumbnail that has neither `time` nor `frame_number` (including `start_time`-only) at `transcode_video` / `start_encode2_raw`. See `qencode://recipe/thumbnails`.
+

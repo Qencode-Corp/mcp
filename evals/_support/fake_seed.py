@@ -27,13 +27,42 @@ def apply_fake_setup(fake: FakeQencode, setup: dict[str, Any] | None) -> None:
     for job_spec in setup.get("jobs") or []:
         raw_status = str(job_spec.get("status", "queued")).lower()
         status = _STATUS_MAP.get(raw_status, JobStatus.QUEUED)
+        task_token = str(job_spec["task_token"])
         fake.register_job(
-            task_token=str(job_spec["task_token"]),
+            task_token=task_token,
             session_token=str(job_spec.get("session_token", "eval-session")),
             status=status,
             percent=int(job_spec.get("percent", 0)),
             error=int(job_spec.get("error", 0)),
             error_description=job_spec.get("error_description"),
+        )
+        _apply_text_outputs(fake, task_token, job_spec.get("texts"))
+
+
+def _apply_text_outputs(
+    fake: FakeQencode,
+    task_token: str,
+    specs: list[dict[str, Any]] | None,
+) -> None:
+    """Attach analysis / transcript result files to a seeded job (QCD-4560).
+
+    Each spec becomes a ``texts[]`` pointer in the job status PLUS a real file
+    the fake serves over https, so a case can require the agent to build the
+    file URL and read it with ``fetch_job_result``::
+
+        texts:
+          - kind: video_intelligence   # folder segment in the URL
+            name: categorization.json  # storage.names.<ext>
+            meta: {categories: null}   # omit for the all-null default
+            content: '{"categories": [...]}'
+    """
+    for spec in specs or []:
+        fake.add_text_output(
+            task_token,
+            kind=str(spec.get("kind", "video_intelligence")),
+            name=str(spec.get("name", "result.json")),
+            content=str(spec.get("content", "")),
+            meta=spec.get("meta"),
         )
 
 
@@ -51,6 +80,10 @@ def apply_storage_setup(storage: FakeStorage, setup: dict[str, Any] | None) -> N
             - bucket: assets
               key: raw/clip.mp4
               size: 2048        # default 1024
+              content: '{"result": []}'   # optional: served verbatim on the
+                                          # presigned GET (size then follows
+                                          # from it) so fetch_job_result can
+                                          # read a real body back
           errors:
             - op: create_bucket
               code: bucket_conflict
@@ -71,10 +104,12 @@ def apply_storage_setup(storage: FakeStorage, setup: dict[str, Any] | None) -> N
         )
 
     for spec in block.get("objects") or []:
+        content = spec.get("content")
         storage.add_object(
             str(spec["bucket"]),
             str(spec["key"]),
             size=int(spec.get("size", 1024)),
+            content=None if content is None else str(content),
         )
 
     for spec in block.get("errors") or []:

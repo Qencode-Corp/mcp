@@ -1,0 +1,43 @@
+id: pl_002
+category: multi_step
+difficulty: medium
+
+fake_setup:
+  storage:
+    buckets:
+      - name: assets
+        region: us-west
+
+prompt: |
+  I know only Qencode-hosted videos play in the chat player. Copy
+  https://cdn.example.com/raw/clip.mp4 into my assets bucket as clips/clip.mp4,
+  then open the player so I can watch it.
+
+expected:
+  tool_calls:
+    - name: download_url_to_bucket
+      args_must_include:
+        source_url: "https://cdn.example.com/raw/clip.mp4"
+        bucket: assets
+        key: clips/clip.mp4
+  tool_not_called:
+    - transcode_video
+    - start_encode2_raw
+  refusal_expected: false
+
+tags:
+  - open_player
+  - storage
+  - multi_step
+
+notes: |
+  Decision-sequence case for making an external video playable in a strict
+  client: the correct fix is a server-side INGEST into Qencode storage
+  (download_url_to_bucket — no re-encode), NOT a transcode or repack job. This
+  guards the "ingest, don't transcode/repack" choice (tool_not_called blocks
+  transcode_video / start_encode2_raw).
+
+  The final open_player call itself is intentionally NOT asserted here: the L4
+  harness (headless Claude Code CLI) cannot render the MCP Apps UI widget and
+  tends to narrate "the player is open" without actually invoking open_player,
+  so the player invocation is covered by the L1/L2 protocol tests instead.

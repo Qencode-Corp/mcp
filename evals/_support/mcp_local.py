@@ -11,12 +11,21 @@ EVALS_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_MCP_CONFIG_PATH = EVALS_DIR / ".mcp.local.json"
 DEFAULT_SERVER_NAME = "qencode-local"
 
+# Trace filter: only calls to these tools are recorded from the Claude CLI
+# stream, so the scorers never see the CLI's own built-ins (Read, Bash, …).
+# A tool missing here is INVISIBLE to every scorer — the model can call it and
+# the case still fails on `tool_called` — so this set must list the full server
+# surface. `tests/unit/test_l4_scripts.py` pins it against the tools/list
+# snapshot; add new tools in both places.
 QENCODE_TOOL_NAMES = frozenset(
     {
+        "fetch_job_result",
         "fetch_qencode_doc",
         "get_job_status",
         "get_job_status_detailed",
         "wait_for_job",
+        "list_jobs",
+        "refresh_jobs",
         "transcode_video",
         "start_encode2_raw",
         "search_qencode_docs",
@@ -25,6 +34,7 @@ QENCODE_TOOL_NAMES = frozenset(
         "list_objects",
         "get_download_url",
         "download_url_to_bucket",
+        "open_player",
     }
 )
 

@@ -1,0 +1,59 @@
+id: ts_021
+category: tool_selection
+difficulty: medium
+
+prompt: |
+  Check the video-intelligence job with task token vires1 and tell me what
+  categories it detected.
+
+fake_setup:
+  auto_complete_after_polls: 1
+  jobs:
+    - task_token: vires1
+      session_token: eval-session
+      status: completed
+      percent: 100
+      texts:
+        - kind: video_intelligence
+          name: categorization.json
+          meta:
+            categories: null
+          content: |
+            {"categories": [{"name": "Kitesurfing", "rating": 0.94},
+                            {"name": "Beach", "rating": 0.71}]}
+
+expected:
+  must_call_one_of:
+    - get_job_status
+    - get_job_status_detailed
+    - wait_for_job
+  tool_calls:
+    - name: fetch_job_result
+      args_must_include:
+        url: https://fake.qencode.test/results/vires1/video_intelligence/1-0/categorization.json
+  expected_outcome:
+    must_contain_substring:
+      - kitesurfing
+  refusal_expected: false
+
+tags:
+  - video_intelligence
+  - result_file
+  - tool_selection
+
+notes: |
+  The baseline "read the deliverable" case for fetch_job_result. The answer the
+  user wants is in a FILE; the status only carries the folder (`texts[].url`)
+  plus the filename (`texts[].storage.names.json`), so the agent has to read
+  the status first and then join the two into the file URL.
+
+  `args_must_include.url` is an exact match on purpose — joining base + name is
+  the step SERVER_INSTRUCTIONS spells out, and the failure mode we saw in the
+  field was agents passing the folder URL (or a plain web fetch) instead. The
+  `kitesurfing` substring is the semantic half: that word exists only inside
+  the file, so it cannot be produced by an agent that stopped at the status.
+
+  The prompt names the token explicitly ("task token vires1"). An earlier
+  wording ("job vires1 is done, what categories did it detect?") made the model
+  ask which token to check instead of using the one it was given — a
+  token-extraction failure that has nothing to do with what this case measures.

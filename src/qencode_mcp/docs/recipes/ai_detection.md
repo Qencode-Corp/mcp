@@ -83,10 +83,15 @@ No extra parameters required. Without `destination`, the JSON lands in 24-hour t
 
 ## Reading the result
 
-After `wait_for_job`:
+After the job completes (`list_jobs` / `get_job_status_detailed`):
 
 1. Check `texts[]` in status for download URL / storage metadata.
-2. Fetch and parse the JSON file.
+2. Read the JSON file with `fetch_job_result` (pass `texts[].url` — a full
+   `.json` file URL, or folder base + `storage.names.json`) and use its
+   `result_json`. Give the user BOTH the file URL and a summary of the
+   verdict. Use `fetch_job_result`, not a generic web fetch: the file
+   sits in Qencode storage that blocks some built-in fetchers, and this tool
+   reads it server-side. For an `s3://` URL, call `get_download_url` first.
 3. **Check `errors` first — it tells you whether the analysis actually ran.**
    If the file's top-level `errors > 0`, or any `frames[].is_ai` is `null` (its
    `reasoning` starts with `ERROR:`), the analysis did **not** complete for this
@@ -105,11 +110,12 @@ After `wait_for_job`:
 - `start_encode2.query.format[].output` — `ai_detection`
 - `destination.url` — full path to `.json` file
 
-See also: `qencode://docs/storage`.
+See also: `qencode://docs/storage`, `qencode://recipe/vr_mode` (optional `vr_mode: 1` flattens VR frames before detection).
 
 ## Gotchas
 
 - **`encoder_version: 2` is required** — omitting it can surface as `Bad output format 'ai_detection'`. `transcode_video` injects v2; `start_encode2_raw` must set it explicitly.
+- For VR180/360 stereoscopic sources, set `vr_mode: 1` on the `ai_detection` format so frames are flattened before analysis — see `qencode://recipe/vr_mode`.
 - Verdict is probabilistic — use as a signal, not legal proof.
 - **A `"REAL"` verdict together with `errors > 0` (and `total_input_tokens: 0`)
   means the analysis failed — report it as an inconclusive / failed check, NOT

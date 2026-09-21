@@ -31,6 +31,29 @@ async def test_derive_session_token_real_portal(l3_config: L3Config) -> None:
     assert len(token) >= 16, f"suspiciously short session token: {token!r}"
 
 
+async def test_derive_returns_player_license_key(l3_config: L3Config) -> None:
+    """Player contract — portal derive must return a usable per-user player key.
+
+    The inline player widget (``open_player``) prefers the per-user
+    ``player_license_key`` the portal mints alongside the session token (§6.2
+    derive response). A missing key degrades to the shared
+    ``QENCODE_PLAYER_LICENSE_KEY``, so playback keeps working — which is
+    exactly why this canary exists: without it, a portal that silently stops
+    minting per-user keys would go unnoticed behind the fallback.
+    """
+    bridge._session_cache.clear()
+    key = await bridge.derive_player_license_key(
+        l3_config.user_sub, l3_config.project_id
+    )
+    assert isinstance(key, str) and key, (
+        "portal /internal/mcp/derive-session-token returned no non-empty "
+        f"player_license_key for the seeded tenant (user_sub={l3_config.user_sub!r}, "
+        f"project_id={l3_config.project_id!r}). The chat player still runs on the "
+        "shared fallback key, so this is silent in a live chat — check that the "
+        "portal populates `player_license_key` in the derive response for this project."
+    )
+
+
 async def test_session_token_cache_reuses_until_expiry(l3_config: L3Config) -> None:
     """#5 — second call within TTL must not round-trip portal again."""
     bridge._session_cache.clear()

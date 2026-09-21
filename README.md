@@ -32,7 +32,7 @@ The connector uses standard OAuth 2.1 — no API keys in client config. On first
 | `profile` | Display name |
 | `email` | Account email |
 | `offline_access` | Refresh token |
-| `transcoding:read` | `get_job_status`, `wait_for_job`, docs tools |
+| `transcoding:read` | `get_job_status`, `list_jobs`, docs tools |
 | `transcoding:write` | `transcode_video`, `start_encode2_raw` |
 
 The RS enforces `transcoding:read` and `transcoding:write` on access tokens at the transport layer.
@@ -104,9 +104,18 @@ Tip: sign in to [portal.qencode.com](https://portal.qencode.com) in your browser
 | `start_encode2_raw` | Escape hatch — submit a job with the full `query` JSON exactly as the [Qencode API](https://docs.qencode.com/api-reference/transcoding/#start_encode2___query__attributes--format__attributes) expects. |
 | `get_job_status` | One-shot status snapshot by `task_token`. |
 | `get_job_status_detailed` | Full, authoritative job status, including per-rendition progress and output details. |
-| `wait_for_job` | Poll until terminal state, timeout, or internal poll cap. Do not call in parallel with other tools in the same client batch. |
+| `list_jobs` | Inline jobs card for the `task_tokens` of the current conversation — status badges, filters, expandable rows, output URLs. The card refreshes itself while any job is still running. |
+| `fetch_job_result` | Read the contents of a result file produced by an analysis job (transcript, VMAF report, metadata, categorization). |
+| `wait_for_job` | Deprecated. Returns immediately and points at `list_jobs`; kept so older conversations do not hit "tool not found". |
 | `search_qencode_docs` | Search the built-in knowledge base of recipes and reference docs. |
 | `fetch_qencode_doc` | Fetch the full content of a knowledge-base resource by `qencode://` URI (tool-based counterpart to `resources/read`). |
+
+**Playback**
+
+| Tool | Description |
+| ---- | ----------- |
+| `open_player` | Render a playable result inline — progressive MP4/WebM or an HLS/DASH manifest. The server applies the calling host's sandbox policy, so which source origins are allowed depends on the client. |
+| `refresh_jobs` | The jobs card's own silent poll. Not meant to be called directly by an agent; it backs the card's auto-refresh and Refresh button. |
 
 **Media Storage**
 
@@ -129,25 +138,31 @@ The server ships a knowledge base of recipes and reference docs, exposed as MCP 
 - `qencode://docs/error-codes` — error code → cause → fix
 - `qencode://docs/gotchas` — non-obvious API quirks
 - `qencode://schema/digest` — full attribute reference for `start_encode2`
-- `qencode://recipe/<slug>` — one per feature flow: `hls_abr`, `mp4_ladder`, `audio_outputs`, `thumbnails`, `speech_to_text`, `subtitles`, `stitching`, `drm_widevine_ezdrm`, `drm_fairplay_ezdrm`, `drm_playready_ezdrm`, `drm_aes128`, `drm_buydrm`, `drm_expressplay`, `codec_av1`, `per_title_encoding`, `incremental_abr`, `refresh_abr_playlist`, `callbacks`, `reliability`, `video_metadata`
+- `qencode://recipe/<slug>` — one per feature flow: `ai_detection`, `ai_upscaling`, `audio_outputs`, `callbacks`, `clip_trim`, `codec_av1`, `codec_lcevc`, `drm_aes128`, `drm_buydrm`, `drm_doverunner`, `drm_expressplay`, `drm_fairplay_ezdrm`, `drm_forensic_watermark`, `drm_playready_ezdrm`, `drm_widevine_ezdrm`, `hdr_to_sdr`, `hls_abr`, `incremental_abr`, `mp4_ladder`, `per_title_encoding`, `refresh_abr_playlist`, `reliability`, `repack`, `rotate_deinterlace`, `smart_crop`, `smart_thumbnail`, `speech_to_text`, `stitching`, `subtitles`, `thumbnails`, `video_intelligence`, `video_metadata`, `vmaf_quality`, `vr_360`, `vr_mode`, `watermark_logo`, `waveform`
 
 Use `search_qencode_docs` to discover the right recipe URI for a goal.
 
 ### Prompts (slash commands)
 
-In clients that surface MCP prompts, **21** one-shot templates are available. Each tells the agent to read the matching `qencode://recipe/...` resource and submit via `start_encode2_raw`.
+In clients that surface MCP prompts, **40** one-shot templates are available. Each tells the agent to read the matching `qencode://recipe/...` resource and submit via `start_encode2_raw`.
 
-**ABR / packaging:** `encode_hls_abr`, `encode_dash_abr`, `encode_mp4_ladder`, `encode_incremental_rung`, `encode_refreshing_playlist`
+**ABR / packaging:** `encode_hls_abr`, `encode_dash_abr`, `encode_mp4_ladder`, `encode_incremental_rung`, `encode_refreshing_playlist`, `remux_repack`
 
-**Codecs / quality:** `encode_av1`, `tune_per_title`
+**Codecs / quality:** `encode_av1`, `encode_lcevc`, `tune_per_title`, `check_vmaf`, `ai_upscale_video`, `convert_hdr_to_sdr`
 
-**Audio / images / text:** `extract_audio`, `generate_thumbnails`, `transcribe`, `add_subtitles`
+**Audio / images / text:** `extract_audio`, `generate_thumbnails`, `generate_smart_thumbnails`, `generate_waveform`, `transcribe`, `add_subtitles`
 
-**Probe / stitch:** `get_video_metadata`, `stitch_videos`
+**Editing / framing:** `trim_clip`, `rotate_video`, `deinterlace_video`, `enable_smart_crop`, `add_watermark`, `add_html_overlay`
+
+**Immersive:** `enable_vr_mode`, `inject_360_metadata`
+
+**Analysis:** `get_video_metadata`, `analyze_video`, `detect_ai_generated`
+
+**Probe / stitch:** `stitch_videos`
 
 **Production hooks:** `enable_callbacks`, `enable_reliability`
 
-**DRM:** `encode_aes128_hls`, `encode_widevine_ezdrm`, `encode_playready_ezdrm`, `encode_fairplay_ezdrm`, `encode_drm_buydrm`, `encode_drm_expressplay`
+**DRM:** `encode_aes128_hls`, `encode_widevine_ezdrm`, `encode_playready_ezdrm`, `encode_fairplay_ezdrm`, `encode_drm_buydrm`, `encode_drm_expressplay`, `encode_drm_doverunner`, `encode_forensic_watermark`
 
 ### Source URL rules
 
@@ -163,7 +178,7 @@ Full threat model and adversarial test coverage: [`docs/security/THREAT_MODEL.md
 
 ```bash
 uv venv && uv pip install -e ".[dev]"
-NO_NETWORK=1 pytest -q              # offline L1 + L2 + L5 (~540 tests)
+NO_NETWORK=1 pytest -q              # offline L1 + L2 + L5 (~900 tests)
 pytest -m protocol                # MCP wire conformance only
 pytest -m unit                    # per-tool logic (FakeQencode)
 pytest -m security                # OWASP MCP Top 10 adversarial suite

@@ -8,19 +8,52 @@ import httpx
 import jwt
 
 from .config import config
+from .errors import BridgeError, StorageError
 from .keys import load_signing_key
 from .secrets_filter import redact_known_secrets
 
 _KID, _PEM, _JWK = load_signing_key(config.RS_PRIVATE_KEY_PEM)
 
-# (user_sub, project_id) → (session_token, expires_at_aware)
-_session_cache: dict[tuple[str, str], tuple[str, datetime]] = {}
+# (user_sub, project_id) → (session_token, player_license_key, expires_at_aware)
+# ``player_license_key`` is the per-user Qencode Player site-key the portal
+# mints alongside the session token (§6.2 derive response). It is a PUBLIC
+# client-side key (see server/widgets.py), never a credential, and may be
+# ``None`` when the portal has not been upgraded yet or the project has no
+# dedicated MCP player configured — callers fall back to the shared env key.
+_session_cache: dict[tuple[str, str], tuple[str, str | None, datetime]] = {}
 _cache_lock = asyncio.Lock()
 SESSION_REFRESH_SLACK = timedelta(seconds=60)
 
 
 def public_jwk() -> dict:
     return _JWK
+
+
+async def _portal_post(
+    url: str,
+    *,
+    headers: dict[str, str],
+    json: dict[str, Any],
+    label: str,
+) -> httpx.Response:
+    """POST to a portal derive endpoint; never surface a raw httpx timeout.
+
+    The timeout is ``config.PORTAL_DERIVE_TIMEOUT`` (default 30 s) so we outlast
+    the portal handler instead of aborting first. Transport failures are
+    translated to :class:`BridgeError` naming the endpoint, elapsed time, and
+    exception type — ``httpx.ReadTimeout.__str__`` is empty, which used to
+    reach the user as ``Error executing tool transcode_video:`` with nothing
+    after the colon.
+    """
+    started = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=config.PORTAL_DERIVE_TIMEOUT) as http:
+            return await http.post(url, headers=headers, json=json)
+    except httpx.RequestError as exc:
+        elapsed = time.monotonic() - started
+        raise BridgeError(
+            f"{label} request to {url} failed after {elapsed:.1f}s: {type(exc).__name__}"
+        ) from exc
 
 
 def _mint_internal_jwt(user_sub: str) -> str:
@@ -38,26 +71,31 @@ def _mint_internal_jwt(user_sub: str) -> str:
     return jwt.encode(payload, _PEM, algorithm="ES256", headers={"kid": _KID})
 
 
-async def derive_session_token(user_sub: str, project_id: str) -> str:
+async def _derive_session(user_sub: str, project_id: str) -> tuple[str, str | None]:
+    """Return ``(session_token, player_license_key)`` for the user/project.
+
+    Both come from the same portal derive response and share its expiry, so
+    they are cached together. ``player_license_key`` may be ``None``.
+    """
     key = (user_sub, project_id)
     now = datetime.now(timezone.utc)
 
     cached = _session_cache.get(key)
-    if cached and cached[1] - SESSION_REFRESH_SLACK > now:
-        return cached[0]
+    if cached and cached[2] - SESSION_REFRESH_SLACK > now:
+        return cached[0], cached[1]
 
     async with _cache_lock:
         cached = _session_cache.get(key)
-        if cached and cached[1] - SESSION_REFRESH_SLACK > now:
-            return cached[0]
+        if cached and cached[2] - SESSION_REFRESH_SLACK > now:
+            return cached[0], cached[1]
 
         bearer = _mint_internal_jwt(user_sub)
-        async with httpx.AsyncClient(timeout=10.0) as http:
-            resp = await http.post(
-                config.PORTAL_DERIVE_URL,
-                headers={"Authorization": f"Bearer {bearer}"},
-                json={"user_sub": user_sub, "project_id": project_id},
-            )
+        resp = await _portal_post(
+            config.PORTAL_DERIVE_URL,
+            headers={"Authorization": f"Bearer {bearer}"},
+            json={"user_sub": user_sub, "project_id": project_id},
+            label="derive-session-token",
+        )
         if resp.status_code != 200:
             # Portal has historically echoed the *whole* JWT we sent
             # (Authorization header value) back in 401 bodies during
@@ -101,14 +139,32 @@ async def derive_session_token(user_sub: str, project_id: str) -> str:
                     "envvar on QA instances and to check their log at the "
                     "matching timestamp for the exact upstream URL + body."
                 )
-            raise RuntimeError(
+            raise BridgeError(
                 f"derive-session-token failed: {resp.status_code} {body}{hint}"
             )
         body = resp.json()
         session_token = body["session_token"]
+        player_license_key = body.get("player_license_key")
         expires_at = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
-        _session_cache[key] = (session_token, expires_at)
-        return session_token
+        _session_cache[key] = (session_token, player_license_key, expires_at)
+        return session_token, player_license_key
+
+
+async def derive_session_token(user_sub: str, project_id: str) -> str:
+    """Return the short-lived Qencode session token for the user/project."""
+    session_token, _ = await _derive_session(user_sub, project_id)
+    return session_token
+
+
+async def derive_player_license_key(user_sub: str, project_id: str) -> str | None:
+    """Return the per-user Qencode Player license key, or ``None`` if unset.
+
+    Shares the same cached portal derive call as ``derive_session_token`` — a
+    public client-side site-key, safe to hand to the (client-side) player
+    widget. Returns ``None`` when the portal did not include one.
+    """
+    _, player_license_key = await _derive_session(user_sub, project_id)
+    return player_license_key
 
 
 def _mint_storage_jwt(user_sub: str) -> str:
@@ -147,19 +203,21 @@ async def derive_storage_access(
     On a non-200 the portal returns a flat envelope
     ``{"error", "detail", "code", "status"}`` (see the endpoint contract §5). We
     surface HTTP status + top-level ``code`` + human ``detail`` in the raised
-    ``RuntimeError`` so the agent can react to actionable codes
-    (``storage_not_ready``, ``bucket_conflict``, ``invalid_bucket_name``,
-    ``bucket_not_found``). The body is redacted first — the portal shouldn't echo
+    :class:`~.errors.StorageError` (a ``RuntimeError`` subclass; message text
+    unchanged) so the agent can react to actionable codes (``storage_not_ready``,
+    ``bucket_conflict``, ``invalid_bucket_name``, ``bucket_not_found``) and usage
+    analytics can classify it as a handled ``tool_error`` (``code`` →
+    ``error_detail``). The body is redacted first — the portal shouldn't echo
     secrets, but MCP01 says don't forward one if it ever does.
     """
     bearer = _mint_storage_jwt(user_sub)
     request_body = {"user_sub": user_sub, "project_id": project_id, "op": op, **params}
-    async with httpx.AsyncClient(timeout=15.0) as http:
-        resp = await http.post(
-            config.PORTAL_STORAGE_DERIVE_URL,
-            headers={"Authorization": f"Bearer {bearer}"},
-            json=request_body,
-        )
+    resp = await _portal_post(
+        config.PORTAL_STORAGE_DERIVE_URL,
+        headers={"Authorization": f"Bearer {bearer}"},
+        json=request_body,
+        label=f"derive-storage-access {op}",
+    )
     if resp.status_code != 200:
         detail = resp.text[:300]
         code = ""
@@ -173,5 +231,12 @@ async def derive_storage_access(
         detail = redact_known_secrets(detail)
         code = redact_known_secrets(code)
         suffix = f" [{code}]" if code else ""
-        raise RuntimeError(f"storage {op} failed ({resp.status_code}){suffix}: {detail}")
+        # Typed (StorageError) so usage analytics classifies it as a handled
+        # tool_error + storage category with ``code`` as error_detail, instead of
+        # an ``unexpected`` crash. Message text is unchanged (RuntimeError subclass).
+        raise StorageError(
+            f"storage {op} failed ({resp.status_code}){suffix}: {detail}",
+            code=code,
+            status=resp.status_code,
+        )
     return resp.json()

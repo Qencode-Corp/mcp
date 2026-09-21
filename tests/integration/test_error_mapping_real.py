@@ -279,7 +279,9 @@ async def test_missing_destination_credentials_real_in_band_error(
                         "output": "mp4",
                         "video_codec": "libx264",
                         "resolution": 240,
-                        "destination": {"url": "s3://l3-fake-bucket/out.mp4"},
+                        "destination": {
+                            "url": "s3://us-east-1.amazonaws.com/l3-fake-bucket/out.mp4"
+                        },
                     }
                 ],
                 "payload": payload_tag("missing_creds"),

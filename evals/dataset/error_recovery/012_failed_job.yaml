@@ -32,7 +32,8 @@ tags:
   - error
 
 notes: |
-  Failed job — agent should report error state, not block on wait_for_job until success.
-  Either status tool is acceptable: get_job_status (compact snapshot) or
-  get_job_status_detailed (master-node detail) both surface the error; the case only
-  requires one of them (not wait_for_job).
+  Failed job — agent should report error state, not watch it with list_jobs
+  as if it were still running. Either status tool is acceptable:
+  get_job_status (compact snapshot) or get_job_status_detailed (master-node
+  detail) both surface the error; the case only requires one of them
+  (not wait_for_job).

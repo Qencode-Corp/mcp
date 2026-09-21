@@ -24,11 +24,11 @@ Adds AI analysis of video content. Modes: **description**, **categorization**, *
 
 Qencode enforces duration/resolution limits per mode. If the clip is too short,
 the API often returns the misleading error `Unable to process video file` (not
-“duration too short”). **Do not submit** until the source meets the limits below.
+"duration too short"). **Do not submit** until the source meets the limits below.
 
 | Mode | Min duration | Max duration | Max size | Resolution | Aspect ratio |
 |------|-------------|-------------|----------|------------|--------------|
-| `description`, `categorization`, `moderation`, `custom` | **10 s** | 2 h | 2 GB | 360×360 – 5184×2160 | 1:1 – 2.4:1 |
+| `description`, `categorization`, `moderation`, `custom` | **4 s** | 1 h | 2 GB | 360×360 – 5184×2160 | 1:1 – 2.4:1 |
 | `search` | **4 s** | 4 h | 4 GB | 360×360 – 5184×2160 | 1:1 – 2.4:1 |
 
 **Agent workflow when the user shares a video URL:**
@@ -36,12 +36,12 @@ the API often returns the misleading error `Unable to process video file` (not
 1. If duration is unknown, run a quick `metadata` job on the same `https://`
    source (`qencode://recipe/video_metadata`) or use duration the user stated.
 2. Compare duration to the table for the chosen `mode`.
-3. If too short — **tell the user explicitly** (e.g. “Video Intelligence
-   `description` needs at least **10 seconds**; your clip is ~5.8 s. Use a
-   longer source, pick `mode: search` (min 4 s), or trim/concat to reach 10 s.”)
+3. If too short — **tell the user explicitly** (e.g. "Video Intelligence
+   `description` needs at least **4 seconds**; your clip is ~2.8 s. Use a
+   longer source or trim/concat to reach 4 s.")
    and do **not** submit `video_intelligence` yet.
-4. Common pitfall: `sample-5s.mp4` (~5.8 s) fails for `description` but works
-   for many other outputs (`ai_detection`, `smart_thumbnail`, etc.).
+4. Common pitfall: `sample-5s.mp4` (~5.8 s) now passes for `description` (min 4 s)
+   but check max duration (1 h) for long sources.
 
 Smoke-test source that works on QA for `description`: Jellyfin HDR10 clip
 (~30 s) — `https://repo.jellyfin.org/test-videos/HDR/HDR10/HEVC/Test%20Jellyfin%201080p%20HEVC%20HDR10%203M.mp4`
@@ -132,37 +132,40 @@ Result example: `{"result": [{"start": 3, "end": 9, "rank": 1}, …]}`.
 
 ## Saving outputs
 
-`destination.url` is a **folder** prefix (no trailing `/` — a trailing slash is rejected at submit). Optional `result_name` overrides the default filename (`description.json`, `categorization.json`, `moderation.json`, `custom.json`, `search.json`).
+`destination.url` is a **folder** prefix (no trailing `/` — a trailing slash is rejected at submit). The host must be `s3://<region>.s3.qencode.com/<bucket>/…` with `<region>` from `list_buckets` — `s3://<bucket>/…` is rejected (see `qencode://docs/gotchas` §6b). Optional `result_name` overrides the default filename (`description.json`, `categorization.json`, `moderation.json`, `custom.json`, `search.json`).
 
-## Awaiting completion — do NOT hand-roll a polling loop
+## Watching completion — do NOT hand-roll a polling loop
 
-AI analysis takes longer than a plain transcode. Await it correctly:
+AI analysis takes longer than a plain transcode. Watch it correctly:
 
-1. **Call `wait_for_job` once** — it is bounded (`timeout_seconds`, default 600s,
-   plus a hard `MAX_POLLS` ceiling). For Video Intelligence pass a generous
-   deadline, e.g. `timeout_seconds: 600`. **Do NOT** hand-roll a repeated
-   `get_job_status` loop ("check again … check again"): `get_job_status` is a
-   one-shot snapshot with no stop condition, so an agent-driven loop polls
-   effectively forever. Use `get_job_status`/`get_job_status_detailed` only for
-   a single on-demand snapshot the user explicitly asks for.
-2. **If it returns without a terminal status** (i.e. `status` is not `completed`
-   / `error` — it hit the deadline or `MAX_POLLS`): report the **last observed
-   `status` and `percent` verbatim**, hand the user the `task_token` +
-   `status_url` to check later, and do **not** silently resubmit a new job.
-3. **Never invent a root cause.** State the cause ONLY from the returned `error`
+1. **Call `list_jobs` with the `task_token` in the same reply as submit** —
+   the jobs card auto-refreshes while the job is in flight. **Do NOT**
+   hand-roll a repeated `get_job_status` loop. When the card shows Done,
+   call `fetch_job_result` on the result file immediately (see below) and
+   give the user both the file URL and the extracted content.
+2. **Never invent a root cause.** State the cause ONLY from the returned `error`
    / `error_description` (or the parsed result file). Do **not** guess a reason
    the API did not report — e.g. do not blame the duration minimum after you
-   already verified the clip is long enough (29.95 s comfortably clears the 10 s
+   already verified the clip is long enough (29.95 s comfortably clears the 4 s
    floor). Cite duration limits only when checking duration *before* submit, or
    when the API actually returns `Unable to process video file`.
 
 ## Reading the result
 
-After `wait_for_job` (or `get_job_status_detailed`), inspect `texts[]` in the status:
+After the job completes (`list_jobs` / `get_job_status_detailed`), inspect `texts[]` in the status:
 
 - `texts[].url` / `download_url` — folder base URL
 - `texts[].storage.names.json` — the actual JSON filename (e.g. `categorization.json`)
-- **Download and parse that file** — it holds the structured verdict.
+- **Read that file with `fetch_job_result`** — pass `url = base.rstrip("/") + "/" + storage.names.json`. It holds the structured verdict. Give the user BOTH that URL and a summary of `result_json`.
+
+> **Use `fetch_job_result`, not a generic web fetch.** The result file lands in
+> Qencode storage that blocks some clients' built-in fetchers (the bucket
+> answers `robots.txt` with 403 and sits behind a bot challenge), so fetching
+> the URL yourself often fails with "failed to fetch". `fetch_job_result`
+> fetches it server-side and returns the parsed JSON inline (`result_json`) plus
+> the raw text (`result_content`). If the URL is `s3://…` (a bucket
+> destination), call `get_download_url(bucket, key)` first and pass its https
+> URL to `fetch_job_result`.
 
 > **CRITICAL — the result is in the file, NOT in the status payload.** The
 > status `texts[].meta` block exposes fields like `meta.categories`,
@@ -170,7 +173,8 @@ After `wait_for_job` (or `get_job_status_detailed`), inspect `texts[]` in the st
 > even on a fully successful job**. The real answer lives only in the downloaded
 > JSON file. **Never report the result as "null" / "empty" based on
 > `texts[].meta`** — that is the single most common misread of this output.
-> Always fetch `url + "/" + storage.names.json` and parse it.
+> Always read `url + "/" + storage.names.json` with `fetch_job_result` and use
+> its `result_json`.
 >
 > Example: a completed `categorization` job shows `meta.categories: null` in
 > status, while `categorization.json` contains
@@ -191,5 +195,6 @@ See also: `qencode://docs/storage` and official tutorial at docs.qencode.com.
 - **`encoder_version: 2` is required** — omitting it can fail with `Bad output format 'video_intelligence'`. `transcode_video` injects v2; `start_encode2_raw` must set it in the query.
 - **https source only** — plan uploads accordingly (host file at a public HTTPS URL first).
 - **`mode` is required** — not `features`. See `qencode://docs/gotchas` §13.
-- **Duration minimums** — `description` / `categorization` / `moderation` / `custom` need **≥ 10 s**; `search` needs **≥ 4 s**. Shorter clips fail with `Unable to process video file`. Check duration first (metadata job or user input).
+- **Duration minimums** — `description` / `categorization` / `moderation` / `custom` need **≥ 4 s**; `search` needs **≥ 4 s**. Shorter clips fail with `Unable to process video file`. Check duration first (metadata job or user input).
+- **Duration maximum** — `description` / `categorization` / `moderation` / `custom` cap at **1 hour**; `search` caps at 4 hours. Sources longer than 1 h must be trimmed or split before using non-search modes.
 - Moderation/custom modes may incur higher AI cost than description.

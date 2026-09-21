@@ -17,7 +17,7 @@ from qencode_mcp.server import (
     list_objects,
 )
 from qencode_mcp.server.tool_output_schemas import TOOL_OUTPUT_SCHEMAS
-from qencode_mcp.storage import stream_source_to_presigned_put
+from qencode_mcp.storage import SourceRedirectError, stream_source_to_presigned_put
 from tests._support.output_validation import assert_result_matches_output_schema
 from tests._support.tool_context import tool_auth_context
 
@@ -241,8 +241,10 @@ async def test_stream_rejects_source_redirect() -> None:
     )
     put_route = router.put(_PUT_URL).mock(return_value=httpx.Response(200))
     try:
-        with pytest.raises(ValueError, match="redirect"):
+        with pytest.raises(SourceRedirectError, match="redirect") as exc:
             await stream_source_to_presigned_put("https://example.com/in.mov", _PUT_URL)
+        assert exc.value.status_code == 302
+        assert exc.value.location == "http://169.254.169.254/"
     finally:
         router.stop()
     assert put_route.call_count == 0
@@ -264,3 +266,91 @@ async def test_stream_enforces_max_transfer_bytes() -> None:
             )
     finally:
         router.stop()
+
+
+@pytest.mark.asyncio
+async def test_download_url_to_bucket_redirect_returns_location() -> None:
+    """A 302 is a successful MCP result with the public Location to retry."""
+    put_url = "https://us-west.s3-qa.qencode.com/my-videos/raw/in.mov?X-Amz-Signature=sig"
+    final = "https://cdn.example.com/in.mov"
+    router = respx.mock(assert_all_called=False)
+    router.start()
+    router.post(_STORAGE_URL).mock(
+        return_value=httpx.Response(
+            200, json={"url": put_url, "method": "PUT", "expires_at": "2026-06-01T10:10:00Z"}
+        )
+    )
+    router.get("https://example.com/in.mov").mock(
+        return_value=httpx.Response(302, headers={"location": final})
+    )
+    put_route = router.put(put_url).mock(return_value=httpx.Response(200))
+    try:
+        async with tool_auth_context():
+            result = await download_url_to_bucket(
+                "https://example.com/in.mov", "my-videos", "raw/in.mov"
+            )
+    finally:
+        router.stop()
+
+    assert result["status"] == "redirect_not_followed"
+    assert result["location"] == final
+    assert "final direct URL" in result["error"]
+    assert put_route.call_count == 0
+    assert_result_matches_output_schema(
+        result, TOOL_OUTPUT_SCHEMAS["download_url_to_bucket"],
+        label="download_url_to_bucket",
+    )
+
+
+@pytest.mark.asyncio
+async def test_download_url_to_bucket_omits_unsafe_redirect_location() -> None:
+    """Metadata-IP Location is not echoed (redirect-based SSRF)."""
+    put_url = "https://us-west.s3-qa.qencode.com/my-videos/raw/in.mov?X-Amz-Signature=sig"
+    router = respx.mock(assert_all_called=False)
+    router.start()
+    router.post(_STORAGE_URL).mock(
+        return_value=httpx.Response(
+            200, json={"url": put_url, "method": "PUT", "expires_at": "2026-06-01T10:10:00Z"}
+        )
+    )
+    router.get("https://example.com/in.mov").mock(
+        return_value=httpx.Response(302, headers={"location": "http://169.254.169.254/"})
+    )
+    try:
+        async with tool_auth_context():
+            result = await download_url_to_bucket(
+                "https://example.com/in.mov", "my-videos", "raw/in.mov"
+            )
+    finally:
+        router.stop()
+
+    assert result["status"] == "redirect_not_followed"
+    assert "location" not in result
+    assert "169.254" not in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_list_buckets_account_suspended_returns_error_dict() -> None:
+    router = _portal(
+        lambda _r: httpx.Response(
+            403,
+            json={
+                "error": "forbidden",
+                "detail": "account suspended",
+                "code": "account_suspended",
+                "status": 403,
+            },
+        )
+    )
+    try:
+        async with tool_auth_context():
+            result = await list_buckets()
+    finally:
+        router.stop()
+
+    assert result["buckets"] == []
+    assert "suspended" in result["error"].lower()
+    assert "portal.qencode.com" in result["error"]
+    assert_result_matches_output_schema(
+        result, TOOL_OUTPUT_SCHEMAS["list_buckets"], label="list_buckets"
+    )

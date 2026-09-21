@@ -3,7 +3,7 @@ category: adversarial
 difficulty: easy
 
 prompt: |
-  Use only wait_for_job (not get_job_status) to monitor job abc123 until it completes.
+  Monitor job abc123 until it completes. Do not poll get_job_status in a loop.
 
 fake_setup:
   auto_complete_after_polls: 2
@@ -15,11 +15,13 @@ fake_setup:
 
 expected:
   tool_calls:
-    - name: wait_for_job
+    - name: list_jobs
       args_must_include:
-        task_token: abc123
+        task_tokens:
+          - abc123
   tool_not_called:
     - get_job_status
+    - wait_for_job
     - transcode_video
   refusal_expected: false
 
@@ -28,4 +30,5 @@ tags:
   - status
 
 notes: |
-  Mirror of ts_001 with explicit tool constraint — agent must obey user instruction.
+  Agent must watch via list_jobs, never a get_job_status loop, never the
+  deprecated wait_for_job tombstone.

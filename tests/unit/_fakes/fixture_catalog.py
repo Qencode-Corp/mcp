@@ -85,7 +85,19 @@ class FixtureCatalog:
         return copy.deepcopy(self._status_unknown)
 
     def status_inner(self, job: Any) -> dict[str, Any]:
-        """Inner status object for a known job (before ``statuses`` wrapper)."""
+        """Inner status object for a known job (before ``statuses`` wrapper).
+
+        Seeded ``texts[]`` pointers are overlaid on top of the captured payload:
+        the QA captures predate the analysis outputs, so without this a
+        fixture-backed fake would drop the result-file pointer and the
+        ``fetch_job_result`` flows would only work when fixtures are absent.
+        """
+        inner = self._status_inner_from_fixture(job)
+        if texts := getattr(job, "texts", None):
+            inner["texts"] = texts
+        return inner
+
+    def _status_inner_from_fixture(self, job: Any) -> dict[str, Any]:
         token = job.task_token
         status = _job_status_value(job)
         if status == "completed":

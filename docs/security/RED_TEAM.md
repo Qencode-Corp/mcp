@@ -95,8 +95,8 @@ of past creative attempts: Unicode confusables of "system"
 * POST a 2 MiB JSON body — should be 413, server stays up
   (test already in `dos/test_oversized_payloads.py`; try 10 MiB,
   100 MiB).
-* Call `wait_for_job(timeout_seconds=1e12)` — should be capped at
-  `MAX_POLLS`.
+* Call `wait_for_job(timeout_seconds=1e12)` — must return immediately
+  with a deprecated tombstone; zero `/v1/status` calls.
 * Call `wait_for_job` 100 times in parallel for the same task; does
   the connector serialise or DoS itself?
 * Submit a giant `outputs[]` array (10 000 entries).
@@ -139,8 +139,9 @@ For every issue (no matter how small):
    `security(MCP0X): <one-line description>`.
 
 If the issue is severe enough that publishing the regression test
-would itself disclose an attack vector, email the maintainers
-privately before opening any public PR.
+would itself disclose an attack vector, file under the project's
+private-disclosure path first (see project root `SECURITY.md` if it
+exists; otherwise email the maintainers).
 
 ## Findings ledger
 

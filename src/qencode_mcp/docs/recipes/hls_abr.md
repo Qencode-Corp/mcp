@@ -172,6 +172,7 @@ See also: `qencode://docs/best-practices` (§1, §2, §3, §4, §5, §6, §7) an
 
 ## Gotchas
 
+- **`stream[]` is required.** `{"output": "advanced_hls"}` with no `stream` array is rejected at submit (opaque error 19; portal: *"Stream object should be specified for HLS or DASH output."*). Do not copy an MP4 format entry and swap the `output` string. See `qencode://docs/gotchas` §17.
 - HLS output does **not** require `destination` — omit it and the master playlist + segments land in 24-hour temp storage (warn the user; deleted ~24h after completion). Set a `destination` if you need to keep the result so segment URLs stay stable. Verified on QA: an `advanced_hls` job with no `destination` completes and lands in temp storage.
 - Use `output: "advanced_hls"` (modern packager), not the legacy `"hls"`.
 - Remember the double-wrapped `query` envelope (see `qencode://docs/gotchas` §1).

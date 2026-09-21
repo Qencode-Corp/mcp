@@ -11,6 +11,7 @@ import pytest
 import respx
 
 from qencode_mcp.client import QencodeClient
+from qencode_mcp.errors import QencodeAPIError
 
 pytestmark = pytest.mark.unit
 
@@ -50,6 +51,45 @@ async def test_status_uses_task_tokens_plural(api_base: str, fake_qencode) -> No
         finally:
             await client.aclose()
     assert "task_tokens" in fake_qencode.calls[-1].data
+
+
+@pytest.mark.asyncio
+async def test_status_many_joins_tokens(api_base: str, fake_qencode) -> None:
+    with respx.mock(assert_all_called=False) as router:
+        fake_qencode.register_respx(router, api_base)
+        client = QencodeClient()
+        try:
+            a = fake_qencode.handle("/v1/create_task", {"token": "s"})[1]["task_token"]
+            b = fake_qencode.handle("/v1/create_task", {"token": "s"})[1]["task_token"]
+            result = await client.status_many("s", [a, b])
+        finally:
+            await client.aclose()
+    assert fake_qencode.calls[-1].data["task_tokens"] == f"{a},{b}"
+    assert a in result and b in result
+
+
+@pytest.mark.asyncio
+async def test_status_many_splits_error_21_into_pairs() -> None:
+    client = QencodeClient()
+    seen: list[str] = []
+
+    async def fake_post(path: str, data: dict) -> dict:
+        joined = data["task_tokens"]
+        seen.append(joined)
+        parts = joined.split(",")
+        if len(parts) > 2:
+            raise QencodeAPIError(21)
+        return {"error": 0, "statuses": {t: {"status": "completed"} for t in parts}}
+
+    client._post = fake_post  # type: ignore[method-assign]
+    try:
+        result = await client.status_many("s", ["t1", "t2", "t3"])
+    finally:
+        await client.aclose()
+    assert seen[0] == "t1,t2,t3"
+    assert "t1,t2" in seen
+    assert "t3" in seen
+    assert set(result) == {"t1", "t2", "t3"}
 
 
 @pytest.mark.asyncio

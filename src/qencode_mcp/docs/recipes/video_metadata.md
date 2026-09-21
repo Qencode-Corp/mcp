@@ -34,6 +34,15 @@ Produces a JSON file containing ffprobe-style metadata for the source: format in
 
 `destination.url` points at the **full JSON file path** (not a folder). The output is a single `.json` file.
 
+## Reading the result
+
+The metadata output is a single `.json` file. After the job completes, read it with
+`fetch_job_result` (pass the file URL from `texts[]`, or your `destination`
+path) and use its `result_json`. Give the user BOTH the file URL and a
+summary of the probe (duration, codecs, dimensions). Use `fetch_job_result` rather than a generic
+web fetch — it reads the file server-side, past storage fetch barriers; for an
+`s3://` URL call `get_download_url` first.
+
 ## What you get back
 
 The JSON has the same shape as `ffprobe -of json -show_format -show_streams`. Top-level keys:

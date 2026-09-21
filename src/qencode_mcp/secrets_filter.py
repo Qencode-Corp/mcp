@@ -112,7 +112,7 @@ _FORM_SESSION_TOKEN = re.compile(
 )
 
 
-def redact_known_secrets(text: str) -> str:
+def redact_known_secrets(text: str, *, form_tokens: bool = True) -> str:
     """Return ``text`` with all known-secret patterns replaced.
 
     Idempotent (running twice does the same thing as running once,
@@ -121,11 +121,18 @@ def redact_known_secrets(text: str) -> str:
     contain ``eyJ`` literals in malformed concatenations — redact
     the whole block, then the remaining patterns see a clean
     string. Empty / non-string inputs pass through.
+
+    ``form_tokens`` (default True) applies the ``session_token=`` /
+    ``token=`` form-encoded pattern. Usage-analytics JSON blobs pass
+    False so a source URL query like ``?token=…`` is kept for debug;
+    credential *fields* named ``session_token`` are stripped separately
+    in ``usage/payloads.py``.
     """
     if not text:
         return text
     out = _PEM_PRIVATE_KEY.sub(REDACTION, text)
     out = _JWT.sub(REDACTION, out)
     out = _BEARER_HEADER.sub(lambda m: f"{m.group(1)}{REDACTION}", out)
-    out = _FORM_SESSION_TOKEN.sub(lambda m: f"{m.group(1)}={REDACTION}", out)
+    if form_tokens:
+        out = _FORM_SESSION_TOKEN.sub(lambda m: f"{m.group(1)}={REDACTION}", out)
     return out

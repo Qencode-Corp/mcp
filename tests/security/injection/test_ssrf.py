@@ -23,8 +23,14 @@ from __future__ import annotations
 
 import pytest
 
-from qencode_mcp.server import get_job_status_detailed, start_encode2_raw, transcode_video
+from qencode_mcp.server import (
+    fetch_job_result,
+    get_job_status_detailed,
+    start_encode2_raw,
+    transcode_video,
+)
 from qencode_mcp.ssrf import (
+    assert_safe_result_url,
     assert_safe_source_url,
     assert_safe_status_url,
     assert_safe_storage_endpoint,
@@ -121,6 +127,49 @@ _PUBLIC_HTTPS_STATUS_OK = [
     "https://8.8.8.8/v1/status",
 ]
 
+# ``assert_safe_result_url`` guards the result FILE the RS fetches for
+# ``fetch_job_result`` (QCD-4560). Same https-only rule as status URLs, but the
+# host is deliberately NOT limited to ``*.qencode.com``: a user may route a job
+# destination to their own bucket and read it back.
+_DANGEROUS_RESULT_HOSTS = [
+    ("loopback-127.0.0.1", "https://127.0.0.1/vi/search.json", "loopback"),
+    ("loopback-127-class-A", "https://127.1.2.3/vi/search.json", "loopback"),
+    ("loopback-with-port", "https://127.0.0.1:9000/vi/search.json", "loopback"),
+    ("loopback-ipv6", "https://[::1]/vi/search.json", "loopback"),
+    ("zero-host", "https://0.0.0.0/vi/search.json", "RS-adjacent"),
+    ("aws-imds-v4", "https://169.254.169.254/latest/meta-data/", "link-local"),
+    ("link-local-ipv6", "https://[fe80::1]/vi/search.json", "link-local"),
+    ("rfc1918-10", "https://10.0.0.1/vi/search.json", "private"),
+    ("rfc1918-172", "https://172.16.0.1/vi/search.json", "private"),
+    ("rfc1918-192-168", "https://192.168.1.1/vi/search.json", "private"),
+    ("cgnat-100.64", "https://100.64.0.1/vi/search.json", "private"),
+    ("ula-fc00", "https://[fc00::1]/vi/search.json", "private"),
+    ("hostname-localhost", "https://localhost/vi/search.json", "RS-adjacent"),
+    ("gcp-metadata", "https://metadata.google.internal/computeMetadata/v1/", "RS-adjacent"),
+    ("gcp-metadata-short", "https://metadata/vi/search.json", "RS-adjacent"),
+    ("ec2-instance-data", "https://instance-data/vi/search.json", "RS-adjacent"),
+    ("decimal-127.0.0.1", "https://2130706433/vi/search.json", "loopback"),
+    ("hex-127.0.0.1", "https://0x7f000001/vi/search.json", "loopback"),
+]
+
+_RESULT_BAD_SCHEMES = [
+    ("http-not-https", "http://storage.qencode.com/vi/search.json"),
+    ("s3", "s3://mybucket/vi/search.json"),
+    ("file", "file:///etc/passwd"),
+    ("gopher", "gopher://attacker.example/_GET%20/secret"),
+    ("data", "data:application/json,{}"),
+]
+
+_PUBLIC_HTTPS_RESULT_OK = [
+    # Qencode temp storage (the QCD-4560 case) …
+    "https://storage-nyc3.qencode.com/abc123/video_intelligence/1-0/search.json",
+    # … a user-owned destination bucket …
+    "https://my-bucket.s3.eu-west-1.amazonaws.com/out/timestamps.json",
+    "https://pub-deadbeef.r2.dev/out/transcript.txt",
+    # … and a routable IP literal, which is not our business to block.
+    "https://8.8.8.8/out/result.json",
+]
+
 
 # ---------------------------------------------------------------------------
 # Layer 1 — direct unit tests on the SSRF module
@@ -185,7 +234,9 @@ def test_assert_safe_source_url_rejects_malformed(label: str, url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("case_id", "url", "fragment"), _DANGEROUS_STATUS_HOSTS, ids=[c[0] for c in _DANGEROUS_STATUS_HOSTS]
+    ("case_id", "url", "fragment"),
+    _DANGEROUS_STATUS_HOSTS,
+    ids=[c[0] for c in _DANGEROUS_STATUS_HOSTS],
 )
 def test_assert_safe_status_url_rejects_dangerous_hosts(
     case_id: str, url: str, fragment: str
@@ -225,6 +276,62 @@ def test_assert_safe_status_url_accepts_public_https(url: str) -> None:
 def test_assert_safe_status_url_rejects_malformed(label: str, url: str) -> None:
     with pytest.raises(ValueError):
         assert_safe_status_url(url)
+
+
+# ---------------------------------------------------------------------------
+# assert_safe_result_url — the result-FILE hop (fetch_job_result, QCD-4560)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("case_id", "url", "fragment"),
+    _DANGEROUS_RESULT_HOSTS,
+    ids=[c[0] for c in _DANGEROUS_RESULT_HOSTS],
+)
+def test_assert_safe_result_url_rejects_dangerous_hosts(
+    case_id: str, url: str, fragment: str
+) -> None:
+    """Loopback / private / metadata hosts rejected even over https."""
+    with pytest.raises(ValueError) as exc:
+        assert_safe_result_url(url)
+    assert fragment.lower() in str(exc.value).lower(), (
+        f"case {case_id!r}: expected error containing {fragment!r}, got: {exc.value}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "url"), _RESULT_BAD_SCHEMES, ids=[c[0] for c in _RESULT_BAD_SCHEMES]
+)
+def test_assert_safe_result_url_rejects_non_https_schemes(label: str, url: str) -> None:
+    """Result files are served over https — everything else is refused.
+
+    The tool layer screens ``s3://`` and non-https URLs with its own friendlier
+    message, so these cases only ever fire through the guard if that screen is
+    moved or removed. Pinning them here keeps the guard self-sufficient rather
+    than dependent on a caller check.
+    """
+    with pytest.raises(ValueError, match=r"scheme must be https"):
+        assert_safe_result_url(url)
+
+
+@pytest.mark.parametrize("url", _PUBLIC_HTTPS_RESULT_OK, ids=lambda u: u[:60])
+def test_assert_safe_result_url_accepts_public_https(url: str) -> None:
+    """Qencode temp storage AND third-party destination buckets pass."""
+    assert_safe_result_url(url)
+
+
+@pytest.mark.parametrize(
+    ("label", "url"),
+    [
+        ("empty", ""),
+        ("whitespace-only", "   "),
+        ("no-host", "https://"),
+        ("not-a-string", None),
+    ],
+)
+def test_assert_safe_result_url_rejects_malformed(label: str, url: str | None) -> None:
+    with pytest.raises(ValueError):
+        assert_safe_result_url(url)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------
@@ -435,3 +542,57 @@ async def test_transcode_video_accepts_public_http_url(respx_with_fake) -> None:
         )
     assert result.get("task_token"), result
     assert [c.path for c in fake.calls] == ["/v1/create_task", "/v1/start_encode2"]
+
+
+# ---------------------------------------------------------------------------
+# fetch_job_result — the agent hands the URL back in as a plain argument, so
+# this is the one SSRF surface where the attacker-controlled value reaches the
+# RS's own HTTP client (not Qencode's). Layer 1 above has the matrix; these
+# are the wire-checks that the guard sits in the tool path, before the GET.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("label", "url"),
+    [
+        ("loopback-literal", "https://127.0.0.1/vi/search.json"),
+        ("aws-imds", "https://169.254.169.254/latest/meta-data/"),
+        ("hostname-localhost", "https://localhost/vi/search.json"),
+        ("private-rfc1918", "https://10.0.0.1/vi/search.json"),
+        ("numeric-127.0.0.1", "https://2130706433/vi/search.json"),
+        ("scheme-http", "http://storage.qencode.com/vi/search.json"),
+        ("scheme-file", "file:///etc/passwd"),
+        ("scheme-s3", "s3://mybucket/vi/search.json"),
+    ],
+)
+async def test_fetch_job_result_rejects_ssrf_before_fetch(
+    respx_with_fake, label: str, url: str
+) -> None:
+    """No GET leaves the RS for a dangerous result URL."""
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:read"]):
+        with pytest.raises(ValueError):
+            await fetch_job_result(url)
+    assert_no_upstream_call(fake)
+
+
+@pytest.mark.asyncio
+async def test_fetch_job_result_accepts_safe_result_url(respx_with_fake) -> None:
+    """Positive control: a benign https result file is still read.
+
+    Without this the negative cases above could all pass on a guard that
+    rejects every URL.
+    """
+    _, fake = respx_with_fake
+    url = fake.add_result_file(
+        "ssrf-ok/video_intelligence/1-0/search.json",
+        '{"result": [{"start": 1, "end": 2}]}',
+    )
+    async with tool_auth_context(scopes=["transcoding:read"]):
+        result = await fetch_job_result(url)
+
+    assert result["result_json"] == {"result": [{"start": 1, "end": 2}]}
+    assert [c.path for c in fake.calls] == [
+        "/results/ssrf-ok/video_intelligence/1-0/search.json"
+    ]

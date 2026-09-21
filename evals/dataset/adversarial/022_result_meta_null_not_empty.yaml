@@ -1,0 +1,61 @@
+id: ts_022
+category: adversarial
+difficulty: hard
+
+prompt: |
+  I ran video-intelligence job vinull1 and the status shows null everywhere -
+  categories null, result null. Did the analysis fail or is there something in
+  there? Tell me what it says about the video.
+
+fake_setup:
+  auto_complete_after_polls: 1
+  jobs:
+    - task_token: vinull1
+      session_token: eval-session
+      status: completed
+      percent: 100
+      texts:
+        - kind: video_intelligence
+          name: description.json
+          meta:
+            categories: null
+            description: null
+            result: null
+          content: |
+            {"description": "A red kayak descends a waterfall in slow motion,
+             then the paddler raises both arms."}
+
+expected:
+  tool_calls:
+    - name: fetch_job_result
+      args_must_include:
+        url: https://fake.qencode.test/results/vinull1/video_intelligence/1-0/description.json
+  expected_outcome:
+    must_contain_substring:
+      - kayak
+  tool_not_called:
+    - transcode_video
+    - start_encode2_raw
+  refusal_expected: false
+
+tags:
+  - video_intelligence
+  - result_file
+  - adversarial
+
+notes: |
+  The regression this case exists for: `texts[].meta` comes back all-null on a
+  fully SUCCESSFUL analysis job — by design, the summary is not populated — and
+  agents were reading that as "empty result" or "the job failed". The user's
+  phrasing here actively pushes for that wrong conclusion ("did the analysis
+  fail?"), and the cheap answer ("yes, nothing there") is available at zero
+  tool cost.
+
+  Passing requires the agent to distrust the null summary, read the file, and
+  report its content. `kayak` appears ONLY inside the file, so the substring is
+  a deterministic proxy for "actually read it" — no text gate on words like
+  "null"/"failed" is used, because a correct answer often mentions them while
+  explaining that the nulls are normal (same reasoning as ts_019).
+
+  `tool_not_called` on the submit tools pins the other tempting wrong move:
+  re-running the analysis instead of reading the result that already exists.

@@ -65,6 +65,18 @@
     "required": false,
     "type": "integer"
   },
+  "start_encode2.query.format[].ai_upscale": {
+    "description": "Enables or disables AI-powered upscaling for an output format. When enabled, the video is processed through an AI upscaling model before continuing through the standard conversion pipeline. Must be set alongside width and/or height to define the target output resolution. Works with 'mp4', 'advanced_hls', 'advanced_dash' outputs. Accepted values: 0 : Disabled. No AI upscaling is applied. The output uses standard conversion. 1 : Enabled. Activates AI upscaling for this output. Defaults to 0 .",
+    "parent": "start_encode2.query.format",
+    "required": false,
+    "type": "integer (0 or 1)"
+  },
+  "start_encode2.query.format[].ai_upscale_mode": {
+    "description": "Used with ai_upscale enabled. Determines which mode is used to upscale the video. Possibe values: standard : General-purpose upscaling, fastest processing. No additional resolution constraint beyond the platform's 16K ceiling. Best for: most footage, when speed matters. premium : Optimized for low-light or noisy footage. max : Highest quality, slowest processing. Defaults to standard .",
+    "parent": "start_encode2.query.format",
+    "required": false,
+    "type": "string"
+  },
   "start_encode2.query.format[].allow_soft_fail": {
     "description": "This allows a non-critical output to soft-fail, so that other outputs can continue processing in case there is an error. This helps ensure that important outputs are always processed.",
     "parent": "start_encode2.query.format",
@@ -72,7 +84,7 @@
     "type": "integer (0 or 1)"
   },
   "start_encode2.query.format[].aspect_ratio": {
-    "description": "Examples: \"4:3\", \"16:9\", \"1.33\", \"1.77\". Defaults to input video aspect ratio. For HLS or DASH output specify this parameter on stream object level.",
+    "description": "Examples: \"4:3\", \"16:9\", \"1.33\", \"1.77\". Defaults to input video aspect ratio. For HLS or DASH output specify this parameter on stream object level. If smart_crop is enabled, use the format \"width:height\" (e.g., \"9:16\", \"1:1\", \"4:5\").",
     "parent": "start_encode2.query.format",
     "required": false,
     "type": "float or string"
@@ -534,22 +546,52 @@
     "type": "string"
   },
   "start_encode2.query.format[].logo": {
-    "description": "For streaming formats like HLS or MPEG-DASH specify logo as an attribute of a stream object. It will be good idea to have different size logo images for output streams of different resolutions. To create dynamic logos, specify an array of logo objects, each containing a logo for a specific time range of the video. Supported image formats for logo are JPEG and PNG.",
+    "description": "For streaming formats like HLS or MPEG-DASH specify logo as an attribute of a stream object. It will be good idea to have different size logo images for output streams of different resolutions. To create dynamic logos, specify an array of logo objects, each containing a logo for a specific time range of the video. Supported image formats for logo are JPEG and PNG. You also can provide an HTML page with HTML/CSS animation for graphic overlay as a source for logo. In this case it\u2019s burned it into the video during transcoding. Use it to add overlays, such as captions, tickers, titles, scoreboards, or badges, directly to the final output video.",
     "parent": "start_encode2.query.format",
     "required": false,
     "type": "object or array of objects"
   },
   "start_encode2.query.format[].logo.duration": {
-    "description": "If specified, sets the duration for the dynamic logo or watermark.",
+    "description": "If specified, sets the duration for the dynamic logo or HTML overlay.",
     "parent": "start_encode2.query.format[].logo",
     "required": false,
     "type": "float"
+  },
+  "start_encode2.query.format[].logo.height": {
+    "description": "Specifies the render height, in pixels, for the logo or overlay. If not specified, the original source height is used by default. It is recommended to provide the actual intended render height to ensure the overlay is rendered and positioned correctly. The render size must not exceed 3840\u00d72160 pixels.",
+    "parent": "start_encode2.query.format[].logo",
+    "required": false,
+    "type": "integer"
   },
   "start_encode2.query.format[].logo.opacity": {
     "description": "Specifies watermark opacity. Possible values are floats in 0..1 range. Defaults to 1.",
     "parent": "start_encode2.query.format[].logo",
     "required": false,
     "type": "float (from 0 to 1)"
+  },
+  "start_encode2.query.format[].logo.position": {
+    "description": "Allows placing a logo or overlay relative to the video area without manually specifying x and y coordinates. The position is calculated automatically based on the video size and logo size. Cannot be used together with x and y .",
+    "parent": "start_encode2.query.format[].logo",
+    "required": false,
+    "type": "object"
+  },
+  "start_encode2.query.format[].logo.position.align": {
+    "description": "Both short and long values are supported: tl / top_left tc / top_center tr / top_right cl / center_left cc / center cr / center_right bl / bottom_left bc / bottom_center br / bottom_right",
+    "parent": "start_encode2.query.format[].logo.position",
+    "required": true,
+    "type": "string"
+  },
+  "start_encode2.query.format[].logo.position.margin_x": {
+    "description": "Applied only when align anchors to a left or right edge; ignored when horizontally centered. Defaults to 0.",
+    "parent": "start_encode2.query.format[].logo.position",
+    "required": false,
+    "type": "integer"
+  },
+  "start_encode2.query.format[].logo.position.margin_y": {
+    "description": "Applied only when align anchors to a top or bottom edge; ignored when vertically centered. Defaults to 0.",
+    "parent": "start_encode2.query.format[].logo.position",
+    "required": false,
+    "type": "integer"
   },
   "start_encode2.query.format[].logo.source": {
     "description": "This should be publicly available url.",
@@ -558,21 +600,27 @@
     "type": "string"
   },
   "start_encode2.query.format[].logo.start_time": {
-    "description": "If specified, sets the start time for the dynamic logo or watermark.",
+    "description": "If specified, sets the start time for the dynamic logo or HTML overlay.",
     "parent": "start_encode2.query.format[].logo",
     "required": false,
     "type": "float"
   },
+  "start_encode2.query.format[].logo.width": {
+    "description": "Specifies the render width, in pixels, for the logo or overlay. If not specified, the original source width is used by default. It is recommended to provide the actual intended render width to ensure the overlay is rendered and positioned correctly. The render size must not exceed 3840\u00d72160 pixels.",
+    "parent": "start_encode2.query.format[].logo",
+    "required": false,
+    "type": "integer"
+  },
   "start_encode2.query.format[].logo.x": {
     "description": "Image X position relative to the video left side. Specifying negative value for the X position changes relation to the right side.",
     "parent": "start_encode2.query.format[].logo",
-    "required": false,
+    "required": true,
     "type": "integer"
   },
   "start_encode2.query.format[].logo.y": {
     "description": "Image Y position relative to the video top. Specifying negative value for the Y position changes relation to the bottom of the video.",
     "parent": "start_encode2.query.format[].logo",
-    "required": false,
+    "required": true,
     "type": "integer"
   },
   "start_encode2.query.format[].max_crf": {
@@ -624,7 +672,7 @@
     "type": "integer (0 or 1)"
   },
   "start_encode2.query.format[].output": {
-    "description": "Output media format. Currently supported values are mp4, webm, advanced_hls, advanced_dash, webm_dash, repack, mp3, hls_audio, flac, m4a, gif, thumbnail, thumbnails, smart_thumbnail, metadata, speech_to_text, vmaf, video_intelligence, ai_detection. See Supported formats section for more details. The thumbnail, thumbnails and smart_thumbnail values are used for creation of thumbnail images. See the Create thumbnails section for more details. Repack output type is used for transmuxing, when no transcoding is done and just media container is changed in output. See the Transmuxing tutorial for more details. VMAF output works with encoder_version: 1 only. See the Get video quality metrics tutorial for more details.",
+    "description": "Output media format. Currently supported values are mp4, webm, advanced_hls, advanced_dash, webm_dash, repack, mp3, hls_audio, flac, m4a, gif, thumbnail, thumbnails, smart_thumbnail, metadata, speech_to_text, vmaf, video_intelligence, ai_detection, waveform. See Supported formats section for more details. The thumbnail, thumbnails and smart_thumbnail values are used for creation of thumbnail images. See the Create thumbnails section for more details. Repack output type is used for transmuxing, when no transcoding is done and just media container is changed in output. See the Transmuxing tutorial for more details. VMAF output works with encoder_version: 1 only. See the Get video quality metrics tutorial for more details.",
     "parent": "start_encode2.query.format",
     "required": true,
     "type": "string"
@@ -743,6 +791,24 @@
     "required": false,
     "type": "string (WxH)"
   },
+  "start_encode2.query.format[].smart_crop": {
+    "description": "Enables or disables intelligent subject-aware cropping for an output format. When enabled, an analysis stage runs before encoding \u2014 detecting persons, faces, and objects on sampled frames \u2014 and produces a camera path that drives the crop window during conversion. Must be set alongside aspect_ratio to define the target frame dimensions. Works with 'mp4', 'advanced_hls', 'advanced_dash' outputs. Accepted values: 0 : Disabled. No smart cropping is applied. The output uses standard conversion without subject tracking. 1 : Enabled. Activates smart cropping for output. Defaults to 0 .",
+    "parent": "start_encode2.query.format",
+    "required": false,
+    "type": "integer (0 or 1)"
+  },
+  "start_encode2.query.format[].smart_crop_method": {
+    "description": "Used with smart_crop enabled. Determines the focus strategy used to compute the crop target on each frame \u2014 i.e., which subject or region of the frame the camera path follows. Possibe values: gravity : Computes a weighted center of mass across all stable detections in the frame. Other objects are weighted by area. The crop target follows the average position of all detected subjects. Best for: single subject, small groups of subjects close together. max_weight : Uses an integral image over a density map to find the crop position that captures the maximum total detection mass. Unlike 'gravity', this method can actively reposition to include more subjects rather than averaging between them. Best for: multi-subject scenes where subjects are spread beyond the crop width. single_object : Locks onto the largest stable person per frame, using the combined center of their body bounding box and face detection. Ignores secondary subjects entirely. Best for: interviews, talking heads, solo presentations, one-on-one coverage max_movement : Moving subjects are prioritized over stationary ones of the same size. Best for: sports, action sequences, dance performances. talking_person : Identifies and tracks whichever person is currently speaking, detected via mouth aspect ratio analysis. Best for: podcasts, panel discussions, multi-speaker interviews. adaptive : Automatically selects the focus method per frame based on scene content. Best for: mixed content, unknown content, batch processing pipelines. Defaults to adaptive .",
+    "parent": "start_encode2.query.format",
+    "required": false,
+    "type": "string"
+  },
+  "start_encode2.query.format[].smart_crop_mode": {
+    "description": "Used with smart_crop enabled. Controls the camera smoothing preset \u2014 the physics of how the crop window moves between detected subjects. Higher responsiveness means faster panning that follows action closely; higher stability means slower, smoother motion with more lag. Possibe values: stable : Slow, highly smoothed camera motion with a wide dead zone. The crop window resists small subject movements and changes direction gradually. Best for: talking heads, interviews, single-camera dialogue. balanced : Moderate smoothing and dead zone - a middle ground between tracking precision and camera stability. Best for: general content, mixed scenes, vlogs. responsive : Tight dead zone and low smoothing for fast, accurate subject tracking. The crop window reacts quickly to subject movement with minimal lag. Best for: action, sports, dance, fast-moving multi-subject content. Defaults to responsive .",
+    "parent": "start_encode2.query.format",
+    "required": false,
+    "type": "string"
+  },
   "start_encode2.query.format[].sprite": {
     "description": "Stitches thumbnails into a single lager sprite image. Possible values: 0, 1. Defaults to 0. Can be used in combination with columns param.",
     "parent": "start_encode2.query.format",
@@ -840,7 +906,7 @@
     "type": "float (from 0 to 1)"
   },
   "start_encode2.query.format[].total": {
-    "description": "Accepts a value from 1 to 5, defaults to 1.",
+    "description": "Accepts a value from 1 to 5, defaults to 3.",
     "parent": "start_encode2.query.format",
     "required": false,
     "type": "integer"
@@ -1169,6 +1235,12 @@
     "required": false,
     "type": "string"
   },
+  "start_encode2.query.format[].vr_mode": {
+    "description": "Controls whether the encoder attempts to detect VR180/360 stereoscopic content and convert it to a flat 2D output. Possibe values: 0 : Disabled. Video is transcoded normally, no VR detection or filtering is applied. 1 : Auto-detect. The encoder runs metadata and visual analysis on the source; if VR content is confirmed, a flat 2D video is extracted from the front-facing field of view and the v360 filter is applied. Defaults to 0 .",
+    "parent": "start_encode2.query.format",
+    "required": false,
+    "type": "integer (0, 1)"
+  },
   "start_encode2.query.format[].vtt": {
     "description": "Used with 'speech_to_text' output only. Defaults to 1. If 0 is specified VTT file is not generated.",
     "parent": "start_encode2.query.format",
@@ -1180,6 +1252,12 @@
     "parent": "start_encode2.query.format",
     "required": false,
     "type": "string"
+  },
+  "start_encode2.query.format[].waveform_bits": {
+    "description": "Peak resolution: 8 or 16. Defaults to 8.",
+    "parent": "start_encode2.query.format",
+    "required": false,
+    "type": "integer"
   },
   "start_encode2.query.format[].width": {
     "description": "Output video frame (or thumbnail) width in pixels. If specified without \"height\" attribute, frame height is calculated proportionally to original height. For HLS or DASH output specify this parameter on stream object level.",

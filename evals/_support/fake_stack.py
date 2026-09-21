@@ -22,7 +22,7 @@ from tests.unit._fakes.qencode import FakeQencode
 from tests.unit._fakes.storage import FakeStorage
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
 _fake_ref: FakeQencode | None = None
 _storage_ref: FakeStorage | None = None
@@ -43,7 +43,7 @@ def create_fake_qencode() -> FakeQencode:
     return FakeQencode(auto_complete_after_polls=2)
 
 
-def register_eval_routes(mcp: FastMCP) -> None:
+def register_eval_routes(mcp: MCPServer) -> None:
     """Attach ``/eval/health`` and ``/eval/seed`` to the MCP Starlette app."""
     global _routes_registered
     if _routes_registered:
@@ -146,8 +146,10 @@ def _build_mcp_app(fake: FakeQencode, storage: FakeStorage) -> Any:
     from qencode_mcp.server.app import mcp
 
     register_eval_routes(mcp)
-    mcp._session_manager = None
-    return mcp.streamable_http_app()
+    from qencode_mcp.server.app import build_http_app, reset_http_session
+
+    reset_http_session(mcp)
+    return build_http_app(mcp)
 
 
 @asynccontextmanager
@@ -162,9 +164,9 @@ async def running_fake_stack() -> AsyncIterator[tuple[Any, FakeQencode]]:
             async with LifespanManager(app):
                 yield app, fake
         finally:
-            from qencode_mcp.server.app import mcp
+            from qencode_mcp.server.app import mcp, reset_http_session
 
-            mcp._session_manager = None
+            reset_http_session(mcp)
             global _fake_ref, _storage_ref
             _fake_ref = None
             _storage_ref = None

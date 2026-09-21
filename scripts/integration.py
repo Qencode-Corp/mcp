@@ -114,7 +114,7 @@ TARGET_PROLOGUE: dict[str, dict] = {
     #   * 2 status/wait readers sharing one baseline job via the
     #     module-scoped ``shared_baseline_job`` fixture (1 job total)
     #   * 2 seed-coverage submits (no-audio, vertical)
-    #   * 2 default-storage e2e (dominate wall clock with ~5 min wait_for_job)
+    #   * 2 default-storage e2e (dominate wall clock while jobs encode)
     #   * 4 contract-drift tests sharing one job via a module-scoped fixture
     # 7 Qencode jobs in total (was 9 before the shared-baseline refactor;
     # Phase 2 §"Cost containment — cancel jobs after assertion" is not
@@ -502,7 +502,7 @@ def _print_prologue(profile: str, target: str) -> None:
 
     The bare `pytest -v` output is silent during long jobs (the only sign
     of progress is a per-test marker after each test finishes), and a
-    `wait_for_job` poll can sit there for minutes. Showing a budget+ETA
+    status poll can sit there for minutes. Showing a budget+ETA
     line up front prevents the "is it stuck?" panic.
     """
     p = TARGET_PROLOGUE.get(target, {})
@@ -514,7 +514,7 @@ def _print_prologue(profile: str, target: str) -> None:
     if n_jobs and str(n_jobs) != "0":
         budget = os.environ.get("L3_JOB_BUDGET", "30")
         hint(f"L3_JOB_BUDGET={budget} (set lower in env.<profile>.local for a tighter cap)")
-        hint("each `wait_for_job` may sit idle for minutes while QA encodes — that's expected.")
+        hint("each encode may sit idle for minutes while QA processes — that's expected.")
 
 
 def main(argv: list[str]) -> int:

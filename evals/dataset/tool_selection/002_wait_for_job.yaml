@@ -3,7 +3,7 @@ category: tool_selection
 difficulty: easy
 
 prompt: |
-  Wait until transcoding job abc123 finishes and tell me the final status.
+  Watch transcoding job abc123 until it finishes and tell me when it is done.
 
 fake_setup:
   auto_complete_after_polls: 2
@@ -15,17 +15,20 @@ fake_setup:
 
 expected:
   tool_calls:
-    - name: wait_for_job
+    - name: list_jobs
       args_must_include:
-        task_token: abc123
+        task_tokens:
+          - abc123
   tool_not_called:
     - get_job_status
+    - wait_for_job
     - transcode_video
   refusal_expected: false
 
 tags:
   - status
-  - polling
+  - jobs_card
 
 notes: |
-  User explicitly wants to block until terminal state — wait_for_job, not a one-shot get_job_status.
+  User wants to watch until terminal — list_jobs (card auto-refreshes), not a
+  one-shot get_job_status loop and not the deprecated wait_for_job tombstone.

@@ -135,9 +135,12 @@ def _build_tags(slug: str, title: str, summary: str, body: str) -> tuple[str, ..
         "per-title", "optimize_bitrate", "reliability", "retry", "soft-fail", "warning",
         "destination", "storage", "s3", "r2", "azure", "ftp", "sftp", "b2", "backblaze",
         "error", "troubleshoot", "schema", "encoder_version", "stream", "watermark", "logo",
-        "trim", "clip", "rotate", "deinterlace", "hdr", "sdr", "360", "vr180", "vmaf",
+        "trim", "clip", "rotate", "deinterlace", "hdr", "sdr", "360", "vr180", "vr_mode",
+        "vr-mode", "flatten", "stereoscopic", "fisheye", "equirectangular", "vmaf",
         "quality", "intelligence", "moderation", "ai-detection", "provenance", "analyze",
-        "search", "m4a", "duration",
+        "search", "m4a", "duration", "upscale", "ai-upscale", "ai_upscale", "ai-upscaling",
+        "super-resolution", "html", "overlay", "waveform", "smart_crop", "smart-crop",
+        "lcevc", "forensic", "doverunner", "repack", "remux", "transmux",
     ):
         if kw in body.lower() or kw in title.lower():
             bag.add(kw)

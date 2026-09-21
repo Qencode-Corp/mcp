@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
+
+import httpx
 import pytest
 from jsonschema import Draft202012Validator
 
+from qencode_mcp import bridge
+from qencode_mcp.config import config
 from tests._support.jsonrpc import INVALID_PARAMS, single_jsonrpc_message
 from tests._support.protocol import fetch_tools_list, handshake
 from tests._support.tools_result import assert_tool_content_array, assert_tool_execution_error
@@ -66,6 +72,252 @@ async def test_tool_execution_failure_is_error(
     assert _SECRET not in message["result"]["content"][0].get("text", "")
 
 
+async def test_open_player_includes_per_user_license_key(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # The portal derive mock returns ``player_license_key`` (see
+    # tests/_support/mocks.py); open_player must thread it into its output so
+    # the widget uses the per-user key rather than the shared env key.
+    await handshake(mcp_client)
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {"source_url": "https://cdn.qencode.com/out/master.mp4"},
+        request_id=77,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("license_key") == "fake-player-license-key", structured
+
+
+async def test_open_player_falls_back_to_shared_license_key(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # A portal that mints no per-user key must not leave the widget dead: the
+    # tool falls back to the shared public site-key so playback still works.
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    respx_router.post(test_config["portal_derive_url"]).mock(
+        return_value=httpx.Response(
+            200,
+            json={"session_token": "session-without-player-key", "expires_at": expires_at},
+        )
+    )
+    bridge._session_cache.clear()
+    try:
+        await handshake(mcp_client)
+        response = await _call(
+            mcp_client,
+            "open_player",
+            {"source_url": "https://cdn.qencode.com/out/master.mp4"},
+            request_id=79,
+        )
+    finally:
+        bridge._session_cache.clear()
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("license_key") == config.QENCODE_PLAYER_LICENSE_KEY, structured
+
+
+async def test_open_player_rejects_external_url_on_strict_client(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # Default test client is not ChatGPT -> strict CSP host. An external
+    # (non-Qencode) playback URL must be rejected with actionable guidance
+    # instead of opening a player the sandbox can never load.
+    await handshake(mcp_client)
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {"source_url": "https://repo.jellyfin.org/test/clip.mp4"},
+        request_id=78,
+    )
+    message = single_jsonrpc_message(response)
+    assert_tool_execution_error(message, text_contains="Qencode storage")
+
+
+async def test_open_player_allows_external_url_on_chatgpt(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # ChatGPT renders the permissive (`https://*`) CSP, so any https origin
+    # plays — the host gate must let an external URL through.
+    await handshake(
+        mcp_client,
+        client_info={"name": "openai-chatgpt", "version": "1"},
+        user_agent="openai-mcp/1.0.0",
+    )
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {"source_url": "https://repo.jellyfin.org/test/clip.mp4"},
+        request_id=79,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("source_url") == "https://repo.jellyfin.org/test/clip.mp4", structured
+    assert structured.get("prefer_nested_embed") is False, structured
+
+
+async def test_open_player_routes_public_hls_through_the_nested_embed_on_chatgpt(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # ChatGPT cannot receive ``blob:`` in openai/widgetCSP, so MSE must be
+    # decided server-side and mounted in the nested embed.
+    await handshake(
+        mcp_client,
+        client_info={"name": "openai-chatgpt", "version": "1"},
+        user_agent="openai-mcp/1.0.0",
+    )
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {
+            "source_url": "https://cdn.qencode.com/out/master.m3u8",
+            "source_type": "application/x-mpegURL",
+        },
+        request_id=80,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    assert (result.get("structuredContent") or {}).get("prefer_nested_embed") is True, result
+
+
+async def test_open_player_plays_public_dash_in_widget_on_claude(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # Claude blocks ``frame-src`` but grants ``blob:`` from ui.csp, so the embed
+    # is the broken path there and the widget must mount MSE itself.
+    await handshake(
+        mcp_client,
+        client_info={"name": "claude-ai", "version": "1"},
+        user_agent="Claude-User",
+    )
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {
+            "source_url": "https://cdn.qencode.com/out/manifest.mpd",
+            "source_type": "application/dash+xml",
+        },
+        request_id=81,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    assert (result.get("structuredContent") or {}).get("prefer_nested_embed") is False, result
+
+
+async def test_open_player_rejects_a_presigned_manifest(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # The playlist loads and its relative segments 403, so the user would watch
+    # a spinner forever. This is the failure that started QCD-4467.
+    await handshake(mcp_client, client_info={"name": "claude-ai", "version": "1"})
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {
+            "source_url": (
+                "https://eu-central.s3.qencode.com/bucket/hls/master.m3u8"
+                "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef"
+            )
+        },
+        request_id=82,
+    )
+    assert_tool_execution_error(
+        single_jsonrpc_message(response), text_contains="PRESIGNED manifest"
+    )
+
+
+async def test_open_player_rejects_quicktime_mov(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    await handshake(mcp_client, client_info={"name": "claude-ai", "version": "1"})
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {
+            "source_url": (
+                "https://storage-nyc3.qencode.com/tok/repack/1/out.mov"
+            )
+        },
+        request_id=83,
+    )
+    assert_tool_execution_error(
+        single_jsonrpc_message(response), text_contains="QuickTime / .mov"
+    )
+
+
+async def test_open_player_notes_collapsed_widget_on_cursor(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # Cursor puts the widget inside a tool-call block that starts collapsed, so
+    # the user sees an answer claiming a video opened and no video. The tool
+    # ships a note the agent is instructed to relay.
+    await handshake(
+        mcp_client,
+        client_info={"name": "cursor-vscode", "version": "1"},
+        user_agent="Cursor/3.14.7 (win32 x64)",
+    )
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {"source_url": "https://cdn.qencode.com/out/master.mp4"},
+        request_id=81,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert "expand" in (structured.get("client_note") or "").lower(), structured
+
+    # The declared output schema is closed (`additionalProperties: false`), so a
+    # field added to the returned dict but not to `tool_output_schemas.py` makes
+    # strict clients reject every call — that shipped once already. The server
+    # already fails such a call, which makes every test here go red at once;
+    # validating explicitly names the offending field instead.
+    tools = {t["name"]: t for t in await fetch_tools_list(mcp_client)}
+    Draft202012Validator(tools["open_player"]["outputSchema"]).validate(structured)
+
+
+async def test_open_player_omits_client_note_on_other_hosts(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # The note is host-specific: a client that shows the widget normally must
+    # not be told to instruct the user to expand anything.
+    await handshake(mcp_client)
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {"source_url": "https://cdn.qencode.com/out/master.mp4"},
+        request_id=82,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("client_note") is None, structured
+
+
 async def test_structured_content_matches_output_schema(
     mcp_client,
     respx_router,
@@ -86,3 +338,37 @@ async def test_structured_content_matches_output_schema(
     assert_tool_content_array(result)
     if "structuredContent" in result:
         Draft202012Validator(schema).validate(result["structuredContent"])
+
+
+async def test_transcode_slug_comes_from_user_agent_on_stateless_transport(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    """``initialize`` clientInfo does not survive ``stateless_http``.
+
+    Handshake names the client ``qencode-mcp-test``; the later ``tools/call``
+    is a new connection with an empty session. The slug must come from the
+    User-Agent product token — the same signal ``_client_identity`` already
+    uses for player host gates.
+    """
+    fake = FakeQencode()
+    fake.register_respx(respx_router, test_config["qencode_api_base"])
+    await handshake(
+        mcp_client,
+        client_info={"name": "qencode-mcp-test", "version": "0.0.0"},
+        user_agent="openai-mcp/1.0.0",
+    )
+    response = await _call(
+        mcp_client,
+        "transcode_video",
+        {"source": "https://example.com/in.mp4", "outputs": [{"output": "mp4"}]},
+        request_id=110,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    encode_calls = [c for c in fake.calls if c.path.endswith("/v1/start_encode2")]
+    assert encode_calls, fake.calls
+    wrapper = json.loads(encode_calls[0].data["query"])
+    assert wrapper["_mcp_client"] == "openai-mcp"
+    assert wrapper["_mcp_client_id"] == "test-mcp-client"

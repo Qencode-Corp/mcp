@@ -56,7 +56,7 @@ async def shared_baseline_job(
     """One submit, many readers.
 
     Returns the raw ``transcode_video`` result (carrying ``task_token``)
-    so downstream tests can call ``get_job_status`` / ``wait_for_job``
+    so downstream tests can call ``get_job_status`` / ``list_jobs``
     against it without spending a separate budget slot. Module-scoped
     on purpose: function scope would defeat the point, session scope
     would let a flake in module A poison module B.
@@ -172,43 +172,37 @@ async def test_get_job_status_detailed_returns_valid_shape(
 
 @pytest.mark.l3_creates_jobs
 @pytest.mark.l3_full_only
-async def test_wait_for_job_reaches_terminal_state(
+async def test_wait_for_job_returns_tombstone(
     mcp_ctx: DirectCallContext,
     shared_baseline_job: dict,
 ) -> None:
-    """#10 — polling drives the baseline job to a terminal state; final body matches schema.
+    """#10 — wait_for_job is a tombstone; body matches the deprecated schema.
 
-    Shares ``shared_baseline_job`` with ``test_get_job_status_*``;
-    ``wait_for_job`` is a long-poll over the same task_token and the
-    extra latency on top of the status read is what we actually want
-    to exercise here (per-poll re-derivation, terminal-state mapping).
+    Shares ``shared_baseline_job`` with ``test_get_job_status_*``. The
+    tool must not poll; it echoes the token and points at ``list_jobs``.
     """
     final = await mcp_ctx.call_tool(
         "wait_for_job",
         {
-            # QA queue depth is unpredictable; 300s buys headroom for the
-            # tiny 5-second sample even when the queue is busy. Don't
-            # crank this further without a real reason — long waits eat
-            # into the runner timeout.
             "task_token": shared_baseline_job["task_token"],
             "timeout_seconds": 300,
             "poll_interval": 5,
         },
     )
     validate_tool_output("wait_for_job", final)
-    assert final.get("status") in {"completed", "error", "failed"} or final.get("error"), (
-        f"job did not reach terminal state within timeout — last status: "
-        f"{final.get('status')!r}, error: {final.get('error')!r}"
-    )
+    assert final.get("deprecated") is True
+    assert final.get("use") == "list_jobs"
+    assert final.get("task_token") == shared_baseline_job["task_token"]
+    assert "list_jobs" in (final.get("instructions") or "")
 
 
 # ---------------------------------------------------------------------------
 # Seed-coverage happy paths — exercise the other shape-classes pinned in
 # tests/integration/_seed/resources.json (Phase 2 §"Seed data: 3-5 short
-# test videos"). Submit-only, no wait_for_job: a clean task_token from
+# test videos"). Submit-only, no harness poll: a clean task_token from
 # api-qa means the upstream parser accepted the source shape, which is
-# the only thing these tests are here to prove. Burning ~5 min on a
-# wait_for_job for each of these would add no signal — failures land
+# the only thing these tests are here to prove. Burning ~5 min waiting
+# for each of these would add no signal — failures land
 # at submit time, not at terminal.
 # ---------------------------------------------------------------------------
 

@@ -29,6 +29,7 @@ The `destination.url` prefix selects the backend:
 | `azblob://` | Azure Blob Storage | |
 | `ftp://` / `ftps://` | FTP server (TLS optional) | Use `is_passive`, `use_tls`, `tcp_port` |
 | `sftp://` | FTP over SSH | Use `tcp_port` |
+| `https://` (with `?X-Amz-Signature=…`) | Presigned S3 PUT URL | No `key`/`secret` needed or used; auto-detected by query param |
 
 ## Path vs folder semantics by output type
 
@@ -36,10 +37,10 @@ The `url` value is interpreted differently depending on `format[].output`:
 
 | Output type | `url` should be |
 |---|---|
-| `mp4`, `webm`, `mp3`, `flac`, `gif`, `thumbnail`, `vmaf` | full path **including filename and extension** |
+| `mp4`, `webm`, `mp3`, `flac`, `gif`, `thumbnail`, `vmaf`, `waveform` | full path **including filename and extension** |
 | `advanced_hls`, `advanced_dash`, `webm_dash` | folder **prefix, without a trailing `/`** (master playlist + segments land underneath) |
 | `thumbnails` | folder **prefix, without a trailing `/`** (multiple images + `.vtt` land here) |
-| `speech_to_text` | folder **prefix, without a trailing `/`** (transcript + subtitles files) |
+| `speech_to_text`, `video_intelligence` | folder **prefix, without a trailing `/`** (transcript / VI JSON files) |
 | `metadata` | full path including filename |
 
 > **Never end `destination.url` with a trailing `/`.** The API rejects a URL that
@@ -68,17 +69,26 @@ Not every `destination` param works for every backend. Including unsupported par
 
 > The schema describes `permissions` as "For S3 only" — that wording is misleading. It works on most S3-compatible backends but **not** Qencode S3 or Cloudflare R2.
 
+> **Presigned S3 PUT URLs** (auto-detected by `X-Amz-Signature` in the URL) do not use `key` or `secret` at all — omit them entirely. They are ignored even if provided; no dummy values are needed.
+
 ## Examples per provider
 
 ### Qencode-managed S3 (recommended default for Qencode customers)
 
 ```json
 "destination": {
-  "url": "s3://us-west.s3.qencode.com/yourbucket/output.mp4"
+  "url": "s3://eu-central.s3.qencode.com/yourbucket/output.mp4"
 }
 ```
 
-No credentials needed — Qencode S3 is authenticated implicitly via the project that owns the API key. No `permissions`, no `storage_class`.
+The host is **`s3://<region>.s3.qencode.com/<bucket>/<key>`**. `<region>` is the bucket's region from `list_buckets` / `create_bucket` — `us-west` or `eu-central`. Recipe snippets often show `us-west` as a concrete example; that is **not** a default. Copying it (or copying the region out of a `*.media-storage.<region>.qencode.com` source URL) when the bucket lives in the other region encodes successfully and then fails at save with a misleading `No such bucket` (the encoder looks the bucket up in the wrong region's backend; the error may mention `b2://`).
+
+**Wrong** — short form, rejected at submit (`key`/`secret` required):
+```json
+"destination": { "url": "s3://yourbucket/output.mp4" }
+```
+
+No credentials needed on the regional form — Qencode S3 is authenticated implicitly via the project that owns the API key. No `permissions`, no `storage_class`.
 
 ### AWS S3
 
@@ -176,6 +186,18 @@ You can also use Backblaze via `s3://` with their S3-compatible endpoint — pic
 }
 ```
 
+### Presigned S3 PUT URL (credential-free)
+
+```json
+"destination": {
+  "url": "https://nyc3.digitaloceanspaces.com/yourspace/output.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=..."
+}
+```
+
+Auto-detected when the URL scheme is `http://` or `https://` **and** the URL contains the `X-Amz-Signature` query parameter. No `key`, `secret`, or additional storage type field is needed — they are ignored even if provided; do not add dummy values.
+
+Use this when the user provides a presigned S3 PUT URL from any S3-compatible service (AWS S3, DigitalOcean Spaces, Cloudflare R2, etc.) — storage credentials never appear in the transcoding task.
+
 ## Fan-out: multiple destinations for one output
 
 `destination` is `object or array of objects`. Pass an array to copy the encoded asset to several places at once — useful for cross-region replication, primary + backup, or vendor diversification.
@@ -223,6 +245,7 @@ the account's projects), served over an S3-compatible gateway plus a CDN.
 | `list_objects(bucket, prefix?, continuation_token?)` | Browse objects (`key`, `size`, `last_modified`). Page with the returned `next_token`. |
 | `get_download_url(bucket, key, expires?)` | Presigned GET URL, valid for `expires` seconds (clamped 300–600 s ≈ 5–10 min). Always short-lived — not a permanent link. |
 | `download_url_to_bucket(source_url, bucket, key)` | Server-side ingest of a public `http(s)` URL into the bucket, no transcoding. |
+| `fetch_job_result(url)` | Read a completed job's **result file** (VI/STT/vmaf/metadata/ai_detection JSON, transcripts, subtitles) server-side and return it inline. `https://` text/JSON only; for an `s3://` object call `get_download_url` first. See `qencode://docs/gotchas` §15. |
 
 Notes:
 - **Bucket creation is intent-gated.** Create or pick a bucket only when the

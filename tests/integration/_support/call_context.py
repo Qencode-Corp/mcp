@@ -31,6 +31,7 @@ from qencode_mcp.auth import AccessTokenWithClaims
 from qencode_mcp.server.tools import (
     create_bucket,
     download_url_to_bucket,
+    fetch_job_result,
     fetch_qencode_doc,
     get_download_url,
     get_job_status,
@@ -58,6 +59,9 @@ _TOOLS = {
     "wait_for_job": wait_for_job,
     "search_qencode_docs": search_qencode_docs,
     "fetch_qencode_doc": fetch_qencode_doc,
+    # QCD-4560: reads a completed job's result FILE from storage (not the API),
+    # so it is the one tool whose live hop is the temp bucket / CDN.
+    "fetch_job_result": fetch_job_result,
     # Media Storage tools (QCD-4422). No _require_scope; the bridge derives
     # storage access org-wide via PORTAL_STORAGE_DERIVE_URL.
     "list_buckets": list_buckets,

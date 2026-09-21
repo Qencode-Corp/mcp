@@ -1,0 +1,85 @@
+---
+description: ChatGPT MCP player cache keys — bump WIDGET_VERSION by hand when the widget changes
+alwaysApply: true
+---
+
+# Player widget / MCP cache keys (ChatGPT)
+
+ChatGPT caches MCP `tools/list` and `ui://` widgets. Stale cache = missing tools, `Failed to fetch template`, or old HLS/CSP bugs.
+
+The full host matrix (ChatGPT / Claude / Cursor / Grok / Codex), CSP lists, HLS routing, sizing, and the Grok proxy scrollbar are in `docs/mcp-widgets.md`. Read that before another CSS/height pass. This rule is the bump-the-version checklist plus the two facts that have cost days more than once.
+
+## Cache key is a hand-bumped constant
+
+- `WIDGET_VERSION` in `widgets.py` is a hand-bumped literal, and `PLAYER_WIDGET_URI` is built from it.
+- `JOBS_WIDGET_VERSION` in `jobs_widget.py` is a separate literal for the jobs-list card. Bump it when that HTML or its `_meta` changes — not when the player changes.
+- **Bump it in the same change** that touches the player HTML, its CSP/`_meta`, or `/player-embed.html`. Nothing busts the cache automatically.
+- A per-deploy id (Unix timestamp) was tried and removed: it changed the URI and every tool title on each restart, which showed up as version noise in the client's tool-permission list. Restarts vastly outnumber widget changes.
+- URI template `ui://widget/qencode-player-{version}.html` serves current HTML for any older id, including the timestamp-based ones already cached by live sessions — do **not** append them to `PLAYER_WIDGET_LEGACY_URIS`.
+
+## HLS is black / "CSP off" — check the SDK first, not the widget
+
+Hard facts (OpenAI Apps SDK + MCP Apps spec):
+
+- MSE/HLS **requires** `media-src blob:` (+ `worker-src blob:`). There is no
+  way around it — `srcObject` for `MediaSource` is Safari-only.
+- `openai/widgetCSP` arrays accept **https origins only**. Putting `blob:` /
+  `data:` there fails the whole connector with **424** (every tool dies, not
+  just the player). This one is hard — never put a scheme-source there.
+- `ui.csp` (Claude/Cursor) **does** carry `blob:`, because those hosts block
+  `frame-src`, so in-widget MSE is their only HLS path. The earlier claim that a
+  scheme-source poisons that allowlist came from prod while it ran `mcp 1.19`,
+  where `_meta` was never sent at all — the list was not poisoned, it never
+  arrived. If it ever does poison, the widget says `policy LACKS player-static`.
+- `openai/widgetDomain` must be set, or ChatGPT has no sandbox origin to bind
+  the policy to and applies none of `openai/widgetCSP` (this is what the
+  "CSP off" badge means). Never mirror it as `ui.domain` — Claude derives that
+  itself and rejects a server-supplied value.
+- So inline HLS in the ChatGPT sandbox is only possible via `frame_domains` →
+  nested `/player-embed.html` on the RS origin, which sets its own CSP.
+- Claude/Cursor block `frame-src`, so routing them through the embed breaks HLS
+  that would have played. `open_player` gates `prefer_nested_embed` on the host:
+  ChatGPT gets the nested embed, everyone else mounts MSE in-widget.
+- A manifest must be served from a **public** URL. A presigned one plays the
+  playlist and 403s every relative segment, which looks like an endless spinner
+  with nothing in any log. `open_player` rejects those
+  (`_require_self_contained_manifest`); `get_download_url` always presigns, so
+  it is the wrong tool for a manifest.
+
+If the widget CSP `_meta` never reaches the host, MP4 plays and HLS does not:
+below `mcp` 1.26 the resource has no `meta` field and the SDK drops
+`openai/widgetCSP` + `ui.csp` silently. `register_player_widget` logs an error
+at startup when the installed SDK is too old — check the RS log. This cost days
+once: prod sat on `mcp 1.19` because a long-lived venv satisfied the old
+`mcp>=1.0.0` pin, so `pip install -e .` never upgraded it. Verify with
+`pip show mcp` on the host before theorising about CSP.
+
+## Debugging without a build stamp
+
+The widget reports its own state; there is no `get_mcp_build` tool any more.
+
+- The status line above the player is visible by default and names the build
+  and the failure (blocked directive, media error, HTTP status of the source).
+- "Media error 4" is ambiguous by itself: the line also says whether MSE was
+  attached and what the source URL returned. A `403` there usually means the
+  output expired from Qencode's 24-hour temp storage — not a player bug.
+
+## Grok's scrollbar lives one frame up — `unwedgeHostFrame` (QCD-4790)
+
+A scrollbar plus a white strip on **both** cards is Grok's sandbox proxy, not
+our layout. Four CSS/height rounds (v17–v20) failed before this was measured;
+do not start a fifth. The proxy at `https://mcp-sandbox.grokusercontent.com/`
+sizes our frame `width/height: 100%` without `display: block`. Both widgets
+call `unwedgeHostFrame()` to supply that line — keep the two copies identical.
+Full write-up, failed approaches, CSP, and the host matrix: `docs/mcp-widgets.md`.
+
+## Agent checklist
+
+When changing `widgets.py`, `open_player`, player CSP, or `/player-embed.html`:
+
+1. Bump `WIDGET_VERSION`.
+2. After QA deploy: connector **Refresh** → new chat.
+3. Test HLS and MP4 in **both** ChatGPT and Claude — their CSP constraints are opposite, and fixing one has repeatedly broken the other.
+4. Regenerate `tools_list.snapshot.json` / description hashes if tool titles or descriptions changed.
+
+When changing `jobs_widget.py` or `list_jobs`: bump `JOBS_WIDGET_VERSION` in the same change, then Refresh → new chat.

@@ -32,3 +32,25 @@ def dump_tools_snapshot(path: Path, tools: list[dict[str, Any]]) -> None:
         json.dumps(normalize_tools_for_snapshot(tools), indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+
+
+def normalize_prompts_for_snapshot(prompts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stable, sorted projection of prompts/list (name, description, arguments)."""
+    out: list[dict[str, Any]] = []
+    for p in sorted(prompts, key=lambda item: item["name"]):
+        out.append(
+            {
+                "name": p["name"],
+                "description": p.get("description"),
+                "arguments": p.get("arguments") or [],
+            }
+        )
+    return out
+
+
+def dump_prompts_snapshot(path: Path, prompts: list[dict[str, Any]]) -> None:
+    path.write_text(
+        json.dumps(normalize_prompts_for_snapshot(prompts), indent=2, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )

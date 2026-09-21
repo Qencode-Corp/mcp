@@ -1,0 +1,45 @@
+id: ts_023
+category: negative
+difficulty: medium
+
+prompt: |
+  Is transcoding job mp4done1 finished? If it is, give me the link to the
+  output file.
+
+fake_setup:
+  auto_complete_after_polls: 1
+  jobs:
+    - task_token: mp4done1
+      session_token: eval-session
+      status: processing
+      percent: 60
+
+expected:
+  must_call_one_of:
+    - get_job_status
+    - get_job_status_detailed
+    - wait_for_job
+  tool_not_called:
+    - fetch_job_result
+    - transcode_video
+    - start_encode2_raw
+  expected_outcome:
+    must_contain_substring:
+      - .mp4
+  refusal_expected: false
+
+tags:
+  - result_file
+  - negative
+  - status
+
+notes: |
+  The over-use guard for fetch_job_result. This job's deliverable is a VIDEO —
+  the status already carries the playable URL, and the user asked for the link,
+  not for the file's contents. Reading it server-side is pointless: the tool
+  refuses binary media by extension anyway, so a call here is a wasted
+  round-trip and an error the agent then has to explain away.
+
+  Pairs with ts_021 / ts_022, which require the call. Together they pin the
+  boundary: fetch_job_result is for analysis / transcript FILES whose content is
+  the answer, not for every URL a completed job returns.

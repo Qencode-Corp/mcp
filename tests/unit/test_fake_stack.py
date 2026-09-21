@@ -74,6 +74,98 @@ async def test_eval_seed_then_get_job_status_via_mcp() -> None:
 
 
 @pytest.mark.asyncio
+async def test_eval_seed_result_file_then_fetch_via_mcp() -> None:
+    """Seed a case with a result FILE, then walk status → file the way an agent does.
+
+    The L4 cases for ``fetch_job_result`` (ts_021 … ts_025) are only meaningful
+    if the fake stack really serves the file the status points at, and their own
+    pass/fail signal lives behind an LLM run. This test pins the plumbing
+    offline: the seeded ``texts[]`` pointer, the URL an agent has to assemble
+    from it, and the body that comes back.
+    """
+    case = load_case("ts_021")
+    base_url = os.environ["MCP_RESOURCE_URL"]
+
+    async with running_fake_stack() as (app, _fake):
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url=base_url,
+        ) as http:
+            seed_response = await http.post(
+                "/eval/seed",
+                json={"reset": True, "fake_setup": case.fake_setup},
+            )
+            assert seed_response.status_code == 200
+            assert "vires1" in seed_response.json()["job_tokens"]
+
+        token = mint_access_token(
+            resource_url=base_url,
+            as_issuer=os.environ["AS_ISSUER"],
+        )
+        client = McpStreamableClient(app, base_url=base_url, bearer_token=token)
+        try:
+            tools = await fetch_tools_list(client)
+            assert "fetch_job_result" in {t["name"] for t in tools}
+
+            status = await _call_structured(
+                client, "get_job_status", {"task_token": "vires1"}, request_id=3
+            )
+            entry = status["texts"][0]
+            # The pointer, not the answer: folder in `url`, filename in storage.
+            assert entry["meta"]["categories"] is None
+            file_url = f"{entry['url'].rstrip('/')}/{entry['storage']['names']['json']}"
+
+            result = await _call_structured(
+                client, "fetch_job_result", {"url": file_url}, request_id=4
+            )
+            assert result["size_bytes"] > 0
+            assert result["result_json"]["categories"][0]["name"] == "Kitesurfing"
+            # The case pins this exact URL, so a change in either the fake's
+            # layout or the case would surface here rather than as a flaky eval.
+            assert file_url == case.expected_tool_calls[0].args_must_include["url"]
+        finally:
+            await client.close()
+
+
+@pytest.mark.asyncio
+async def test_eval_seeded_object_content_is_readable_via_fetch_job_result() -> None:
+    """Bucket object → presigned link → server-side read (the ts_025 recovery path)."""
+    case = load_case("ts_025")
+    base_url = os.environ["MCP_RESOURCE_URL"]
+
+    async with running_fake_stack() as (app, _fake):
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url=base_url,
+        ) as http:
+            seed_response = await http.post(
+                "/eval/seed",
+                json={"reset": True, "fake_setup": case.fake_setup},
+            )
+            assert seed_response.status_code == 200
+
+        token = mint_access_token(
+            resource_url=base_url,
+            as_issuer=os.environ["AS_ISSUER"],
+        )
+        client = McpStreamableClient(app, base_url=base_url, bearer_token=token)
+        try:
+            await fetch_tools_list(client)
+            link = await _call_structured(
+                client,
+                "get_download_url",
+                {"bucket": "vi-results", "key": "analysis/search.json"},
+                request_id=3,
+            )
+            result = await _call_structured(
+                client, "fetch_job_result", {"url": link["url"]}, request_id=4
+            )
+            assert result["result_json"]["result"][0]["label"] == "avalanche"
+        finally:
+            await client.close()
+
+
+@pytest.mark.asyncio
 async def test_eval_seed_storage_roundtrip_via_mcp() -> None:
     """Seed a bucket, ingest a public URL into it, then list + link the object."""
     base_url = os.environ["MCP_RESOURCE_URL"]

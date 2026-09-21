@@ -47,7 +47,7 @@ What we explicitly **do not** hold:
 | T3 | **Token thief / replayer** — passive network or compromised browser | Replays a stolen bearer until `exp`; tries wrong-audience tokens; tries to skip re-validation per request | MCP04 |
 | T4 | **Supply-chain attacker** — compromises a Python dep, our docs repo, or a recipe markdown file | Smuggles instructions into tool descriptions, recipe bodies, or response shapes; CVE in `httpx`/`pyjwt` | MCP03, MCP09 |
 | T5 | **Misconfigured deployer** — operator who points `AS_ISSUER` or `MCP_RESOURCE_URL` at the wrong environment | Cross-tenant token acceptance, audience confusion | MCP04, MCP08 |
-| T6 | **Resource-exhaustion attacker** — anyone with a valid token | Floods `wait_for_job`, sends gigantic JSON-RPC bodies, asks for `timeout_seconds=1e9` | MCP10 |
+| T6 | **Resource-exhaustion attacker** — anyone with a valid token | Floods status/list tools, sends gigantic JSON-RPC bodies | MCP10 |
 | T7 | **Confused-deputy abuser** — leverages RS's portal-bridge privilege to act on data they should not access | Crafts requests so RS derives a session token for a project the user is not entitled to (mitigated: portal makes the entitlement check, not us) | MCP08 |
 | T8 | **Insider with RS host access** | Reads env vars, dumps in-process cache | MCP01 |
 
@@ -94,7 +94,12 @@ for code-level tests beyond what we already enforce.
 | --- | --- | --- | --- |
 | **B1** Client ↔ RS | OAuth 2.1 access token (RS256, JWKS from AS) | `auth.QencodeTokenVerifier.verify_token` on **every** request (not just session init — passthrough validation is a spec violation) | `iss`, `aud`, `exp` checked; `scope` gates each tool via `_require_scope` |
 | **B2** RS ↔ Portal | ES256 JWT signed with `_PEM`, `aud=PORTAL_DERIVE_URL`, 60 s TTL, fresh `jti` per request | Portal (out-of-scope for this doc) | Single-use intent token; portal decides entitlement; RS never holds the upstream Qencode API key |
-| **B3** RS ↔ Qencode | Session token returned by portal, scoped to `(user_sub, project_id)`, ~minutes TTL | Qencode API | Cached in-process; `wait_for_job` re-derives each poll so long waits survive expiry |
+| **B3** RS ↔ Qencode | Session token returned by portal, scoped to `(user_sub, project_id)`, ~minutes TTL | Qencode API | Cached in-process until 60 s before expiry |
+| **B4** RS ↔ object storage | None — a public temp-storage URL (`fetch_job_result`) or a portal-issued presigned URL (`download_url_to_bucket`) | `ssrf.assert_safe_result_url` for the agent-supplied result URL; `ssrf.assert_safe_storage_endpoint` for the portal-supplied presigned target | https only, redirects never followed, non-routable / RS-adjacent hosts refused before the request; result bodies are read under a byte cap (`results.MAX_RESULT_BYTES`) and returned as untrusted data (`sanitize.WRAP_FIELDS`) |
+
+B4 is the one boundary where the *agent* names the host: `fetch_job_result`
+takes a URL the model read out of a job status, which is why the guard runs at
+the tool edge rather than trusting the value's provenance.
 
 Any code change that moves data across one of these boundaries needs a
 matching test or threat-model note. New boundary → new section here.

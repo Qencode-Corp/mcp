@@ -101,8 +101,11 @@ async def test_resources_list_returns_at_least_one_well_formed_entry(mcp_client)
         f"recipe URIs total."
     )
 
+    # Docs/recipes use the ``qencode://`` scheme; the MCP Apps player widget
+    # uses the ``ui://`` scheme (convention for UI resources hosts render in an
+    # iframe). Both are legitimate resource schemes on this server.
     for entry in resources:
-        assert entry.get("uri", "").startswith("qencode://"), entry
+        assert entry.get("uri", "").startswith(("qencode://", "ui://")), entry
         assert entry.get("name"), f"resource entry missing name: {entry!r}"
 
 

@@ -84,7 +84,13 @@ When reference and distorted differ in length, set `shortest: 1` to stop at the 
 
 ## Reading the result
 
-After `wait_for_job`, check `texts[]` or download the JSON from your destination. The file contains per-frame and aggregate VMAF scores. Higher VMAF (closer to 100) means better perceptual quality vs the reference.
+After the job completes, read the JSON with `fetch_job_result` (pass the file URL
+from `texts[]`, or from your `destination`) and use its `result_json`. Give the
+user BOTH the file URL and a summary of the scores. The file
+contains per-frame and aggregate VMAF scores. Higher VMAF (closer to 100) means
+better perceptual quality vs the reference. Use `fetch_job_result` rather than a
+generic web fetch — it reads the file server-side, past storage fetch barriers;
+for an `s3://` URL call `get_download_url` first.
 
 ## Schema pointers
 

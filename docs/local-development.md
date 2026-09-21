@@ -25,12 +25,15 @@ All vars below are required at startup unless noted. The process exits if any re
 | `AS_ISSUER` | `https://auth-qa.qencode.com` | OAuth AS issuer; JWT `iss` validator |
 | `MCP_RESOURCE_URL` | `https://mcp-qa.qencode.com` or `http://localhost:8080` | Public RS URL; JWT `aud` and resource indicator |
 | `PORTAL_DERIVE_URL` | `https://portal-qa.qencode.com/internal/mcp/derive-session-token` | Portal bridge endpoint |
+| `PORTAL_DERIVE_TIMEOUT` | *(optional, default `30`)* | HTTP timeout in seconds for portal derive POSTs |
 | `MCP_RS_PRIVATE_KEY_PEM` *or* `MCP_RS_PRIVATE_KEY_PEM_FILE` | PEM string or path | ES256 key for RS → portal JWTs |
 | `AS_JWKS_URL` | *(default)* `{AS_ISSUER}/.well-known/jwks.json` | AS public keys |
 | `QENCODE_API_BASE` | *(default)* `https://api.qencode.com` | Qencode API base URL |
 | `MCP_INSTANCE_ID` | *(default)* `mcp-default` | Instance id in derive JWT |
 | `HTTP_HOST` | *(default)* `0.0.0.0` | Bind address |
 | `HTTP_PORT` | *(default)* `8080` | Listen port |
+| `OPENAI_APPS_CHALLENGE_TOKEN` | *(optional)* | When set, served at `/.well-known/openai-apps-challenge` |
+| `GLAMA_MAINTAINER_EMAIL` | *(optional; unset → 404)* | Glama claim email(s) at `/.well-known/glama.json`. Alias: `GLAMA_MAINTAINER_EMAILS` |
 
 ### QA profile shortcut
 
@@ -60,12 +63,6 @@ export MCP_RESOURCE_URL=http://localhost:8080
 
 OAuth clients must then use that same URL as the MCP endpoint (and the AS must issue tokens with matching `aud`).
 
-## Glama catalog inspect (not a local RS)
-
-`qencode-mcp-inspect` is stdio-only for Glama directory scoring. It does not
-replace this runbook and must not be given production secrets. See
-[`glama-release.md`](glama-release.md).
-
 ## RS public endpoints
 
 | Path | Purpose |
@@ -73,6 +70,8 @@ replace this runbook and must not be given production secrets. See
 | `/mcp` | Streamable HTTP MCP transport (OAuth required) |
 | `/.well-known/oauth-protected-resource` | Protected Resource Metadata (RFC 9728) |
 | `/.well-known/jwks.json` | RS public key for portal derive JWT verification |
+| `/.well-known/glama.json` | Glama connector ownership claim (set `GLAMA_MAINTAINER_EMAIL`; unset → 404) |
+| `/.well-known/openai-apps-challenge` | OpenAI Apps domain verification (404 unless token is set) |
 
 Portal team must fetch JWKS from your RS after key rotation. Cache TTL on portal side is ~5 minutes (`tests/integration/ASSUMPTIONS.md`).
 
@@ -87,7 +86,7 @@ python scripts/integration.py qa cheap
 
 ## Tool behavior note (`encoder_version`)
 
-`transcode_video` injects `encoder_version` when the caller omits it: `2` by default, `1` when any output is `vmaf`. Stitch jobs use `start_encode2_raw` with `encoder_version: 1` per `qencode://recipe/stitching`.
+`transcode_video` injects `encoder_version` when the caller omits it: `2` by default, `1` when any output is `vmaf`. Stitch jobs use `start_encode2_raw` with `encoder_version: 2` per `qencode://recipe/stitching`.
 
 `start_encode2_raw` does **not** auto-inject — always set `encoder_version` in the query (v2 for `smart_thumbnail`, `ai_detection`, `video_intelligence`, `m4a`, etc.). See `qencode://docs/gotchas` §8.
 

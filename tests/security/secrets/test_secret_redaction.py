@@ -222,6 +222,13 @@ def test_redacts_form_encoded_token_key_too() -> None:
     assert "fake-session-abc12345" not in out
 
 
+def test_form_tokens_can_be_skipped() -> None:
+    """Usage-analytics JSON keeps CDN ``?token=`` query strings for debug."""
+    url = "https://cdn.example.com/in.mp4?token=cdn-token-value"
+    assert redact_known_secrets(url, form_tokens=False) == url
+    assert "cdn-token-value" not in redact_known_secrets(url)
+
+
 @pytest.mark.parametrize(
     "benign",
     [

@@ -21,6 +21,7 @@ import pytest
 from tests.integration._support.call_context import DirectCallContext
 from tests.integration._support.job_budget import JobBudget
 from tests.integration._support.naming import payload_tag
+from tests.integration._support.poll import poll_until_terminal
 from tests.integration._support.presets import qa_mp4_240p_baseline, qa_thumbnails_default
 from tests.integration._support.seed import SeedVideo
 
@@ -78,12 +79,8 @@ async def test_e2e_transcode_default_storage_then_head_check(
         },
     )
 
-    final = await mcp_ctx.call_tool(
-        "wait_for_job",
-        # 420s instead of 300s: observed peaks of ~292s on api-qa during
-        # mid-day load, leaving zero slack. Bumping gives ~30 % headroom
-        # without doubling the test duration in the common case.
-        {"task_token": submitted["task_token"], "timeout_seconds": 420, "poll_interval": 5},
+    final = await poll_until_terminal(
+        mcp_ctx, submitted["task_token"], timeout_seconds=420, poll_interval=5
     )
     assert final.get("status") == "completed", f"unexpected terminal state: {final}"
 
@@ -120,11 +117,8 @@ async def test_e2e_thumbnails_default_storage_then_head_check(
         },
     )
 
-    final = await mcp_ctx.call_tool(
-        "wait_for_job",
-        # Same headroom rationale as the mp4 e2e above. Single-thumbnail
-        # is usually <30 s but QA queues can stall.
-        {"task_token": submitted["task_token"], "timeout_seconds": 420, "poll_interval": 5},
+    final = await poll_until_terminal(
+        mcp_ctx, submitted["task_token"], timeout_seconds=420, poll_interval=5
     )
     assert final.get("status") == "completed", f"unexpected terminal state: {final}"
 

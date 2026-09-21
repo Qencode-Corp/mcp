@@ -80,10 +80,25 @@ class FakeStorage:
         }
         self.objects.setdefault(name, {})
 
-    def add_object(self, bucket: str, key: str, *, size: int = 1024) -> None:
+    def add_object(
+        self,
+        bucket: str,
+        key: str,
+        *,
+        size: int = 1024,
+        content: str | None = None,
+    ) -> None:
+        """Seed an object. ``content`` makes the presigned GET serve real bytes.
+
+        Without ``content`` the gateway answers with filler of the declared
+        ``size`` — enough for "does the download URL work" flows. A result file
+        read back through ``fetch_job_result`` needs the actual text, so those
+        cases pass ``content`` and the size follows from it.
+        """
         self.objects.setdefault(bucket, {})[key] = {
-            "size": int(size),
+            "size": len(content.encode()) if content is not None else int(size),
             "last_modified": _now_iso(),
+            "content": content,
         }
 
     def queue_error(self, op: str, *, code: str, detail: str, http_status: int = 400) -> None:
@@ -120,6 +135,13 @@ class FakeStorage:
     def _presigned_get_handler(self, request: httpx.Request) -> httpx.Response:
         bucket, key = _split_presigned_path(request.url.path)
         stored = self.objects.get(bucket or "", {}).get(key or "")
+        if stored and stored.get("content") is not None:
+            content_type = (
+                "application/json" if (key or "").endswith(".json") else "text/plain"
+            )
+            return httpx.Response(
+                200, text=str(stored["content"]), headers={"content-type": content_type}
+            )
         size = int(stored["size"]) if stored else len(_INGEST_BYTES)
         return httpx.Response(200, content=b"x" * size)
 

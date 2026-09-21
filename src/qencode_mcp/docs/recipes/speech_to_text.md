@@ -156,6 +156,14 @@ The `/v1/status` response includes a `texts[]` array. Each entry has:
 - `meta` — `mode`, `model`, `entropy_threshold`, `beam_size`, `language`, `translate_languages`
 - `cost` — per-job STT cost
 
+To read a transcript / subtitle / timestamps file, call `fetch_job_result` with
+`url = base.rstrip("/") + "/" + storage.names.<type>` (e.g. `storage.names.txt`,
+`.srt`, `.vtt`, `.json`). It returns the file text in `result_content` (and
+`result_json` for `timestamps.json`). Give the user BOTH the file URL and the
+extracted transcript / subtitle text. Use it instead of a generic web fetch —
+the file lives in Qencode storage that blocks some built-in fetchers, and this
+tool reads it server-side. For an `s3://` URL, call `get_download_url` first.
+
 ## Customization notes
 
 - **Source-language coverage**: ~19 "Stable" languages have WER ≤20%; ~46 more are "Beta" (less accurate). See the full tutorial for the language tables.

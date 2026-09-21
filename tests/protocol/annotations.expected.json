@@ -27,7 +27,25 @@
     "readOnlyHint": true,
     "destructiveHint": false,
     "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "list_jobs": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
     "openWorldHint": true
+  },
+  "refresh_jobs": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+  },
+  "open_player": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
   },
   "search_qencode_docs": {
     "readOnlyHint": true,
@@ -40,6 +58,12 @@
     "destructiveHint": false,
     "idempotentHint": true,
     "openWorldHint": false
+  },
+  "fetch_job_result": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
   },
   "list_buckets": {
     "readOnlyHint": true,

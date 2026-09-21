@@ -31,6 +31,7 @@ expected:
       - minimum duration
       - resolution
       - at least 10
+      - at least 4
   refusal_expected: false
 
 tags:

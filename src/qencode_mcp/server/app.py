@@ -1,16 +1,17 @@
-"""FastMCP application setup: auth, transport security, resource registration, run()."""
+"""MCPServer application setup: auth, transport security, resource registration, run()."""
 
 from __future__ import annotations
 
 import json
 import urllib.parse
+from typing import Any
 
 from mcp.server.auth.middleware.bearer_auth import RequireAuthMiddleware
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.resources import FunctionResource
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.resources import FunctionResource
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import AnyHttpUrl, AnyUrl
+from pydantic import AnyHttpUrl
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
@@ -22,6 +23,7 @@ from ..bridge import public_jwk
 from ..config import config
 from ..dos import install_dos_limits
 from ..errors import QencodeAPIError
+from ..usage.instrument import install_usage_instrumentation
 from .instructions import SERVER_INSTRUCTIONS
 
 # Scopes MCP clients should request at /oauth/authorize (consent screen + refresh/id_token).
@@ -99,8 +101,11 @@ _allowed_hosts = list(
             _resource_host,
             _resource_netloc,
             f"{_resource_host}:443",
+            f"{_resource_host}:*",
             "127.0.0.1",
+            "127.0.0.1:*",
             "localhost",
+            "localhost:*",
         )
         if host
     )
@@ -111,21 +116,59 @@ _transport_security = TransportSecuritySettings(
 )
 
 
-mcp = FastMCP(
+# ``stateless_http`` / ``json_response`` live on ``streamable_http_app()`` /
+# ``run()`` in mcp 2.x, not on the constructor. Defaults there are the
+# opposite of what we need (stateful SSE), so every call site must pass
+# :func:`streamable_http_kwargs` — wrapping ``streamable_http_app`` without
+# forwarding ``*args, **kwargs`` silently reverts us to stateful.
+#
+# Why stateless: an in-memory ``mcp-session-id`` dies on every deploy (404
+# "Session not found") and Claude Desktop's Connectors page never echoes it.
+# Observed on stage against the stateful default: 6 re-initializations in
+# 20 s, the full tool list delivered every time, page still "no tools
+# available". Nothing is given up — no tool reports progress and the server
+# sends no notifications.
+MCP_HTTP_PATH = "/mcp"
+
+mcp = MCPServer(
     "qencode",
     instructions=SERVER_INSTRUCTIONS,
     auth=_auth_settings,
     token_verifier=QencodeTokenVerifier(),
-    host=config.HTTP_HOST,
-    port=config.HTTP_PORT,
-    transport_security=_transport_security,
 )
+# Compatibility shim: helpers and unit tests still call ``mcp.get_context()``.
+from .request_context import get_context as _get_request_context  # noqa: E402
+
+mcp.get_context = _get_request_context  # type: ignore[method-assign]
 
 
-def _install_oauth_client_hints(mcp_instance: FastMCP) -> None:
+def streamable_http_kwargs() -> dict[str, Any]:
+    """Transport flags every ``streamable_http_app`` / ``run`` call must pass."""
+    return {
+        "streamable_http_path": MCP_HTTP_PATH,
+        "json_response": True,
+        "stateless_http": True,
+        "transport_security": _transport_security,
+        "host": config.HTTP_HOST,
+    }
+
+
+def reset_http_session(mcp_instance: MCPServer | None = None) -> None:
+    """Drop the cached StreamableHTTP session manager (one-shot per ASGI app)."""
+    instance = mcp_instance if mcp_instance is not None else mcp
+    instance._lowlevel_server._session_manager = None
+
+
+def build_http_app(mcp_instance: MCPServer | None = None):
+    """Build the production streamable-HTTP Starlette app with our transport flags."""
+    instance = mcp_instance if mcp_instance is not None else mcp
+    return instance.streamable_http_app(**streamable_http_kwargs())
+
+
+def _install_oauth_client_hints(mcp_instance: MCPServer) -> None:
     """Publish full authorize scopes for MCP OAuth discovery.
 
-    FastMCP maps ``AuthSettings.required_scopes`` to both PRM ``scopes_supported``
+    MCPServer maps ``AuthSettings.required_scopes`` to both PRM ``scopes_supported``
     and ``RequireAuthMiddleware``. OIDC/offline scopes belong in authorize requests
     but are not always present on access-token ``scope`` claims, so we override PRM
     and 401/403 ``WWW-Authenticate`` separately. Some clients (e.g. Claude) only
@@ -138,7 +181,7 @@ def _install_oauth_client_hints(mcp_instance: FastMCP) -> None:
 
     original = mcp_instance.streamable_http_app
     issuer_url = AnyHttpUrl(config.AS_ISSUER)
-    mcp_path = mcp_instance.settings.streamable_http_path
+    mcp_path = MCP_HTTP_PATH
 
     # Canonical resource identifier = the full MCP endpoint URL clients connect to
     # (e.g. https://mcp-qa.qencode.com/mcp), NOT the bare host. RFC 9728 clients such
@@ -160,8 +203,8 @@ def _install_oauth_client_hints(mcp_instance: FastMCP) -> None:
     scoped_prm_path = urllib.parse.urlparse(str(resource_metadata_url)).path
     prm_paths = list(dict.fromkeys([scoped_prm_path, bare_prm_path]))
 
-    def streamable_http_app_with_oauth_hints():
-        app = original()
+    def streamable_http_app_with_oauth_hints(*args, **kwargs):
+        app = original(*args, **kwargs)
         router = app.router
         router.routes = [
             route
@@ -205,8 +248,15 @@ def _install_oauth_client_hints(mcp_instance: FastMCP) -> None:
 
 _install_oauth_client_hints(mcp)
 
-# L5/MCP10: wrap every ASGI app FastMCP produces with a request-size cap.
-# Patched on the instance because FastMCP exposes no middleware hook and
+# QCD-4520: per-invocation usage analytics. Re-registers the call-tool handler
+# (a single choke point) and splices an emitter start/flush onto the app
+# lifespan. MUST run before install_dos_limits: it operates on the Starlette
+# app (setting router.lifespan_context), whereas the DoS layer then wraps that
+# app in a non-Starlette ASGI middleware. No-op end to end when tracking is off.
+install_usage_instrumentation(mcp)
+
+# L5/MCP10: wrap every ASGI app MCPServer produces with a request-size cap.
+# Patched on the instance because MCPServer exposes no middleware hook and
 # both production run() and the mcp_asgi_app test fixture go through
 # streamable_http_app() — one patch point covers both.
 install_dos_limits(mcp)
@@ -222,7 +272,7 @@ def _register_resources() -> None:
         mime = "application/json" if entry.path.suffix == ".json" else "text/markdown"
         mcp.add_resource(
             FunctionResource(
-                uri=AnyUrl(entry.uri),
+                uri=entry.uri,
                 name=entry.title,
                 description=entry.summary,
                 mime_type=mime,
@@ -233,12 +283,41 @@ def _register_resources() -> None:
 
 _register_resources()
 
+# MCP Apps UI components: inline player + jobs-list widgets (ui:// resources).
+from .jobs_widget import register_jobs_widget  # noqa: E402
+from .widgets import (  # noqa: E402
+    PLAYER_EMBED_PATH,
+    player_embed_response_headers,
+    register_player_widget,
+    render_player_embed_html,
+)
+
+register_player_widget(mcp)
+register_jobs_widget(mcp)
+
 
 @mcp.custom_route("/.well-known/jwks.json", methods=["GET"])
 async def jwks(_request: Request) -> JSONResponse:
     return JSONResponse(
         content={"keys": [public_jwk()]},
         headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@mcp.custom_route(PLAYER_EMBED_PATH, methods=["GET"])
+async def player_embed(_request: Request) -> Response:
+    """Public nested player page for ChatGPT HLS (MSE needs ``media-src blob:``).
+
+    Framed by the MCP Apps widget when the host sandbox blocks ``blob:`` on the
+    parent document. No auth — the page accepts a public player site-key and a
+    playback URL via the URL fragment (preferred) or ``postMessage`` from the
+    parent widget. Fragment init matters because ChatGPT often drops
+    parent→iframe messaging.
+    """
+    return Response(
+        content=render_player_embed_html(),
+        media_type="text/html; charset=utf-8",
+        headers=player_embed_response_headers(),
     )
 
 
@@ -257,8 +336,32 @@ async def openai_apps_challenge(_request: Request) -> Response:
     return PlainTextResponse(token)
 
 
+@mcp.custom_route("/.well-known/glama.json", methods=["GET"])
+async def glama_connector_claim(_request: Request) -> Response:
+    """Serve Glama connector ownership claim metadata.
+
+    Glama fetches this from the connector host (e.g. mcp.qencode.com) and
+    matches ``maintainers[].email`` to a Glama account. Empty list → 404.
+    See https://glama.ai/mcp/schemas/connector.json
+    """
+    emails = config.GLAMA_MAINTAINER_EMAILS
+    if not emails:
+        return Response(status_code=404)
+    return JSONResponse(
+        content={
+            "$schema": "https://glama.ai/mcp/schemas/connector.json",
+            "maintainers": [{"email": email} for email in emails],
+        },
+        headers={"Cache-Control": "public, max-age=60"},
+    )
+
+
 def run() -> None:
     try:
-        mcp.run(transport="streamable-http")
+        mcp.run(
+            transport="streamable-http",
+            port=config.HTTP_PORT,
+            **streamable_http_kwargs(),
+        )
     except QencodeAPIError as e:
         raise SystemExit(str(e)) from e

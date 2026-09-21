@@ -12,22 +12,21 @@ appears at two different layers of the stack:
    single oversize POST — without needing to inspect any MCP-level
    structure.
 
-2. **Polling cap** (``MAX_POLLS``). A hard ceiling on the number of
-   ``status`` round-trips ``wait_for_job`` will perform in one call,
-   independent of the caller-supplied ``timeout_seconds``. A malicious
-   or buggy client that asks for ``timeout_seconds=1e9`` must not be
-   able to pin an event-loop slot indefinitely; the cap converts that
-   into a graceful early return with the last observed status.
+2. **Polling cap** (``MAX_POLLS``). Historical 1-hour ceiling (720 iterations
+   at a 5 s interval) from when ``wait_for_job`` polled ``/v1/status``.
+   That tool is now a tombstone and returns immediately, so the cap is no
+   longer enforced on a tool path. The constant is kept so an accidental
+   drop (or a future poller) stays reviewable; the jobs-list widget has
+   its own independent auto-refresh ceiling.
 
 Both values are deliberately conservative. The largest legitimate MCP
 JSON-RPC request we send today is a ``tools/call`` for
 ``start_encode2_raw`` with a hand-written ABR ladder — measured worst
 case is well under 64 KiB. 1 MiB leaves two orders of magnitude of
 headroom; tightening it to ~256 KiB would be reasonable in a future
-review but is **not** what this layer is for. Likewise, ``MAX_POLLS =
-720`` at the default 5 s interval corresponds to one hour of polling
-— longer than any legitimate transcoding job we currently surface,
-shorter than "forever".
+review but is **not** what this layer is for. ``MAX_POLLS = 720`` at a
+5 s interval is one hour — kept as a documented ceiling even though
+``wait_for_job`` no longer polls.
 
 Known limitations (intentional, documented for review):
 
@@ -54,11 +53,9 @@ MAX_REQUEST_BYTES: int = 1_048_576
 """Hard ceiling on request body size, in bytes (1 MiB). See module docstring."""
 
 MAX_POLLS: int = 720
-"""Hard ceiling on ``wait_for_job`` iterations, regardless of ``timeout_seconds``.
-
-At the default ``poll_interval=5.0`` this is one hour of polling. The
-cap is enforced by ``server/tools.py::wait_for_job`` — see that
-function for the integration point.
+"""Historical 1-hour poll ceiling (720 × 5 s). ``wait_for_job`` no longer
+polls — this constant is not enforced on a live tool path. Keep the
+value pinned so a future poller cannot silently drop to a tiny cap.
 """
 
 _TOO_LARGE_BODY: bytes = b'{"error":"request body exceeds limit"}'
@@ -96,9 +93,9 @@ class ContentLengthLimitMiddleware:
 
 
 def install_dos_limits(mcp_instance: object) -> None:
-    """Patch a ``FastMCP`` instance so every ASGI app it produces is wrapped.
+    """Patch an ``MCPServer`` instance so every ASGI app it produces is wrapped.
 
-    FastMCP builds its Starlette app inside ``streamable_http_app()``
+    MCPServer builds its Starlette app inside ``streamable_http_app()``
     and exposes no constructor hook for middleware. The cleanest
     surgery is to wrap the method on the instance: production
     ``run()`` and the test fixture ``mcp_asgi_app`` both go through
@@ -113,8 +110,8 @@ def install_dos_limits(mcp_instance: object) -> None:
 
     original = mcp_instance.streamable_http_app  # type: ignore[attr-defined]
 
-    def wrapped():  # noqa: ANN202
-        app = original()
+    def wrapped(*args, **kwargs):  # noqa: ANN202
+        app = original(*args, **kwargs)
         return ContentLengthLimitMiddleware(app, max_bytes=MAX_REQUEST_BYTES)
 
     mcp_instance.streamable_http_app = wrapped  # type: ignore[attr-defined]

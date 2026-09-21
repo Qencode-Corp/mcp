@@ -21,10 +21,24 @@ _INIT = {
 }
 
 
-async def test_post_requires_dual_accept(mcp_asgi_app, bearer_token, test_config) -> None:
+async def test_post_accepts_json_only_client(mcp_asgi_app, bearer_token, test_config) -> None:
+    """``json_response`` mode answers in plain JSON, so SSE need not be accepted.
+
+    A client offering only ``application/json`` is exactly what the stateless
+    setup is for; rejecting it (406, as dual-Accept mode does) would defeat it.
+    """
     base = test_config["resource_url"]
     headers = mcp_post_headers(base, bearer_token=bearer_token)
     headers["Accept"] = "application/json"
+    async with make_asgi_http_client(mcp_asgi_app, base) as http:
+        assert (await post_mcp_raw(http, _INIT, headers=headers)).status_code == 200
+
+
+async def test_post_requires_json_accept(mcp_asgi_app, bearer_token, test_config) -> None:
+    """A client that accepts ONLY SSE cannot read a JSON body — refuse it."""
+    base = test_config["resource_url"]
+    headers = mcp_post_headers(base, bearer_token=bearer_token)
+    headers["Accept"] = "text/event-stream"
     async with make_asgi_http_client(mcp_asgi_app, base) as http:
         assert (await post_mcp_raw(http, _INIT, headers=headers)).status_code == 406
 
@@ -45,35 +59,33 @@ async def test_invalid_origin_rejected(mcp_asgi_app, bearer_token, test_config) 
         assert (await post_mcp_raw(http, _INIT, headers=headers)).status_code == 403
 
 
-async def test_handshake_sets_session_id_header(mcp_client) -> None:
+async def test_handshake_issues_no_session_id(mcp_client) -> None:
+    """Stateless HTTP must NOT hand out an ``mcp-session-id``.
+
+    Issuing one is what broke Claude Desktop's Connectors page: the id lives in
+    a single process's RAM, so every deploy invalidated it, and the page does
+    not echo it back anyway. No id means nothing to expire and nothing to
+    mismatch.
+    """
     await mcp_client.initialize()
-    assert mcp_client.session_id, "initialize response must carry mcp-session-id"
+    assert mcp_client.session_id is None, (
+        "server issued an mcp-session-id — stateless_http is off, and clients "
+        "that cannot carry the id will be refused after the next restart"
+    )
 
 
-async def test_unknown_session_id_rejected(mcp_client) -> None:
-    """A request bearing an unknown ``mcp-session-id`` MUST be refused.
+async def test_stale_session_id_is_ignored(mcp_client) -> None:
+    """A leftover id from a previous process MUST NOT fail the request.
 
-    Different MCP SDK versions disagree on the *exact* status:
-    * ``mcp >= ~1.27`` returns ``404 Not Found`` (session doesn't exist).
-    * ``mcp ~1.19`` (currently deployed on portal/qa hosts) returns
-      ``400 Bad Request`` (treats the unknown id as a malformed handshake).
-
-    Both are spec-compliant -- the contract this test pins is just
-    "the server REFUSES the request with a 4xx", NEVER silently treats
-    it as the prior session or as a fresh anonymous request.
+    This is the regression that made "Couldn't reload tools from the server"
+    permanent: stateful mode answered a stale id with 400/404, and the client
+    kept sending the one it had cached. Stateless mode has no session table to
+    miss, so the id is simply irrelevant.
     """
     await handshake(mcp_client)
-    saved = mcp_client._session_id
     mcp_client._session_id = "00000000000000000000000000000000"
-    try:
-        response = await mcp_client.request("ping", request_id=1)
-    finally:
-        mcp_client._session_id = saved
-    assert response.status_code in {400, 404}, (
-        f"unknown session id was not rejected (got {response.status_code}); "
-        f"the server is either reusing the prior session or accepting an "
-        f"unauthenticated request. Body: {response.text[:200]!r}"
-    )
+    response = await mcp_client.request("ping", request_id=1)
+    assert response.status_code == 200, response.text
 
 
 async def test_get_listen_channel_response(mcp_client) -> None:
@@ -90,3 +102,17 @@ async def test_get_listen_channel_response(mcp_client) -> None:
     assert response.status_code in {200, 405}
     if response.status_code == 200:
         assert "text/event-stream" in response.headers.get("content-type", "")
+
+
+async def test_http_app_keeps_stateless_json_flags(mcp_asgi_app) -> None:  # noqa: ARG001
+    """Wrappers around ``streamable_http_app`` must forward transport kwargs.
+
+    mcp 2.x defaults are stateful + SSE. If any of the three monkeypatches
+    (OAuth hints, usage lifespan, DoS) call the original factory with no
+    kwargs, we silently go back to issuing session ids.
+    """
+    from qencode_mcp.server.app import mcp
+
+    manager = mcp.session_manager
+    assert manager.stateless is True
+    assert manager.json_response is True

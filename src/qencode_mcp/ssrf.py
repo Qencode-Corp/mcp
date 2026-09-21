@@ -130,6 +130,53 @@ def assert_safe_status_url(url: str) -> None:
         _assert_routable_ip(ip, host=host)
 
 
+def assert_safe_result_url(url: str) -> None:
+    """Raise ``ValueError`` if a job result-file URL is unsafe to fetch.
+
+    Used by ``fetch_job_result`` (QCD-4560), which reads a completed job's
+    result file server-side and returns it inline — the workaround for
+    clients (notably Claude Desktop) whose built-in web fetch is blocked by
+    the temp-storage bucket's ``robots.txt`` 403 + Cloudflare bot challenge.
+
+    The URL originates from a job status (``texts[].url`` + ``storage.names``,
+    or ``videos[]`` / ``images[]`` / ``audios[]``), but the agent passes it
+    back in as a plain argument, so we re-run the full SSRF boundary before
+    the RS makes the GET. Requires ``https`` specifically — result files are
+    served over https (temp storage) or live behind an s3:// URL that is not
+    directly fetchable (handled at the tool layer). Same offline guarantee as
+    the other guards: no DNS, no socket. Unlike
+    ``assert_safe_storage_endpoint`` this does NOT restrict the host to
+    ``*.qencode.com`` — a user may route a job ``destination`` to their own
+    https bucket (AWS / R2 / …), and reading that back is legitimate.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("result URL is empty.")
+
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        raise ValueError(f"result URL is malformed: {exc}.") from None
+
+    if parsed.scheme.lower() != "https":
+        raise ValueError(
+            f"result URL scheme must be https (got {parsed.scheme!r})."
+        )
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"result URL has no host: {url!r}.")
+
+    if host in _BANNED_HOSTNAMES:
+        raise ValueError(
+            f"result URL host {host!r} resolves to an RS-adjacent service "
+            f"(loopback / cloud metadata endpoint); refusing to fetch."
+        )
+
+    ip = _try_parse_ip(host)
+    if ip is not None:
+        _assert_routable_ip(ip, host=host)
+
+
 # Suffix an S3/CDN endpoint URL returned by the portal must end with before the
 # RS will stream bytes to it. The presigned PUT/GET target is portal-controlled
 # (trusted), so this is defense-in-depth: it stops a compromised/misconfigured

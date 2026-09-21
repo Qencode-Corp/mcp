@@ -4,11 +4,43 @@ All notable changes to the **MCP connector surface** (tools, resources, prompts,
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-09-21
+
 ### Added
 
+- Inline UI widgets (MCP Apps): `open_player` renders a video player for a job
+  output — progressive MP4/WebM as well as HLS and DASH manifests — and
+  `list_jobs` renders a jobs card with status badges, filters, expandable rows,
+  and output URLs. The card polls itself while any job is still running, backed
+  by `refresh_jobs`.
+- `fetch_job_result` reads the contents of an analysis result file (transcript,
+  VMAF report, metadata, categorization) so the agent can summarise it instead
+  of handing over a bare URL.
+- Recipes and prompts for the newer Qencode features: AI upscaling, LCEVC,
+  smart crop, smart thumbnails, waveform, VR mode, 360 metadata, video
+  intelligence, AI-generated detection, forensic watermarking, DoveRunner DRM,
+  and remux/repack. The knowledge base is now 37 recipes and 40 prompts.
 - Catalog-only `qencode-mcp-inspect` stdio entrypoint and Dockerfile so Glama
   Servers can score `tools/list` without OAuth. Not a client transport; every
   `tools/call` is refused. See `docs/glama-release.md`.
+
+### Changed
+
+- `wait_for_job` is now a deprecated tombstone: it returns immediately and
+  points at `list_jobs`. It no longer polls. The tool stays registered so older
+  conversations do not hit "tool not found".
+- Runtime dependencies are exact pins (`mcp==2.2.0` and its tree) so a fresh
+  `pip install -e .` resolves identically across environments. The transport
+  runs stateless streamable HTTP with JSON responses.
+- Every tool carries a human-readable `title` plus behaviour hints
+  (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), as
+  required by the Claude and ChatGPT directory reviews.
+
+### Fixed
+
+- `/.well-known/glama.json` no longer falls back to an address baked into the
+  source. Set `GLAMA_MAINTAINER_EMAIL` (or `GLAMA_MAINTAINER_EMAILS`); with
+  neither set the endpoint returns 404.
 
 ## [1.1.0] — 2026-07-24
 

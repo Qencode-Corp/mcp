@@ -1,5 +1,47 @@
 [
   {
+    "name": "add_html_overlay",
+    "description": "Burn an animated HTML/CSS page as a transparent video overlay.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "html_url",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "width",
+        "required": false
+      },
+      {
+        "name": "height",
+        "required": false
+      },
+      {
+        "name": "x",
+        "required": false
+      },
+      {
+        "name": "y",
+        "required": false
+      },
+      {
+        "name": "start_time",
+        "required": false
+      },
+      {
+        "name": "duration",
+        "required": false
+      }
+    ]
+  },
+  {
     "name": "add_subtitles",
     "description": "Attach external subtitle files (.srt/.ass), copy CEA-608/708, or strip subtitles from a video output.",
     "arguments": [
@@ -23,7 +65,7 @@
   },
   {
     "name": "add_watermark",
-    "description": "Burn a logo/watermark image into a video output.",
+    "description": "Burn a logo image or an animated HTML overlay into a video.",
     "arguments": [
       {
         "name": "source",
@@ -47,6 +89,36 @@
       },
       {
         "name": "opacity",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "ai_upscale_video",
+    "description": "AI-upscale a video to a higher resolution (mp4 / HLS / DASH; encoder v2).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "width",
+        "required": true
+      },
+      {
+        "name": "height",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "mode",
+        "required": false
+      },
+      {
+        "name": "output_format",
         "required": false
       }
     ]
@@ -174,6 +246,54 @@
     ]
   },
   {
+    "name": "enable_smart_crop",
+    "description": "Reframe video to a target aspect ratio with subject-aware Smart Cropping.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "aspect_ratio",
+        "required": false
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "mode",
+        "required": false
+      },
+      {
+        "name": "method",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
+    "name": "enable_vr_mode",
+    "description": "Flatten VR180/360 stereoscopic video to flat 2D (vr_mode). Not for injecting immersive 360 metadata — use inject_360_metadata for that.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
     "name": "encode_aes128_hls",
     "description": "Encode an HLS ladder with AES-128 encryption (basic content protection; not full DRM).",
     "arguments": [
@@ -266,6 +386,24 @@
     ]
   },
   {
+    "name": "encode_drm_doverunner",
+    "description": "Encode with DoveRunner DRM (CPIX to cenc_drm). Not forensic watermark.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "output_format",
+        "required": false
+      }
+    ]
+  },
+  {
     "name": "encode_drm_expressplay",
     "description": "Encode a video with Widevine, PlayReady, and/or FairPlay DRM via ExpressPlay.",
     "arguments": [
@@ -322,6 +460,20 @@
     ]
   },
   {
+    "name": "encode_forensic_watermark",
+    "description": "Encode HLS with DoveRunner forensic (invisible A/B) watermarking.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      }
+    ]
+  },
+  {
     "name": "encode_hls_abr",
     "description": "Submit an HLS adaptive bitrate ladder for a video. Defaults to 4 rungs (1080/720/540/360).",
     "arguments": [
@@ -358,6 +510,32 @@
       {
         "name": "rungs",
         "required": true
+      }
+    ]
+  },
+  {
+    "name": "encode_lcevc",
+    "description": "Encode with LCEVC enhancement (lcevc_h264 or lcevc_hevc).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "video_codec",
+        "required": false
+      },
+      {
+        "name": "lcevc_tune",
+        "required": false
+      },
+      {
+        "name": "height",
+        "required": false
       }
     ]
   },
@@ -536,6 +714,24 @@
     ]
   },
   {
+    "name": "generate_waveform",
+    "description": "Generate waveform-data JSON peaks from a video or audio file.",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      },
+      {
+        "name": "waveform_bits",
+        "required": false
+      }
+    ]
+  },
+  {
     "name": "get_video_metadata",
     "description": "Probe a source video and return ffprobe-style metadata (codecs, dimensions, duration, streams).",
     "arguments": [
@@ -551,7 +747,7 @@
   },
   {
     "name": "inject_360_metadata",
-    "description": "Inject 360° or VR180 spatial metadata for immersive playback.",
+    "description": "Inject 360° or VR180 spatial metadata for immersive playback. Not for flattening VR to 2D — use enable_vr_mode for that.",
     "arguments": [
       {
         "name": "source",
@@ -576,6 +772,24 @@
     ]
   },
   {
+    "name": "remux_repack",
+    "description": "Change container without re-encoding (repack / remux).",
+    "arguments": [
+      {
+        "name": "source",
+        "required": true
+      },
+      {
+        "name": "container",
+        "required": false
+      },
+      {
+        "name": "destination_url",
+        "required": false
+      }
+    ]
+  },
+  {
     "name": "rotate_video",
     "description": "Rotate a video 90°, 180°, or 270° during transcode.",
     "arguments": [
@@ -595,7 +809,7 @@
   },
   {
     "name": "stitch_videos",
-    "description": "Concatenate two or more source videos (or clips of them) into a single output. Requires encoder_version 1.",
+    "description": "Concatenate two or more source videos (or clips of them) into a single output. Uses encoder_version 2.",
     "arguments": [
       {
         "name": "sources",

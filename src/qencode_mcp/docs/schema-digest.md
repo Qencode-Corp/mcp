@@ -1,6 +1,6 @@
 # Qencode Transcoding API — Schema Digest
 
-_Generated from `src\data\api\transcoding.json` (source sha256 prefix `b1ae7297ed5e`). Do not edit by hand — run `scripts/build_assets.py`._
+_Generated from `src/data/api/transcoding.json` (source sha256 prefix `f79ab7f7bd35`). Do not edit by hand — run `scripts/build_assets.py`._
 
 Endpoints (in call order):
 
@@ -188,6 +188,13 @@ List of objects describing the output transcoding parameters
 | `distorted` | string | no | Distorted video URL for VMAF calculation |
 | `n_subsample` | string | no | Frame subsampling value |
 | `shortest` | integer (0 or 1) | no | Stop at the last frame of the shorter clip when generating vmaf output. |
+| `smart_crop` | integer (0 or 1) | no | Enables smart cropping |
+| `smart_crop_method` | string | no | Focus strategy |
+| `smart_crop_mode` | string | no | Camera smoothing preset |
+| `ai_upscale` | integer (0 or 1) | no | Enables AI Upscaling |
+| `ai_upscale_mode` | string | no | AI Upscaling quality tier |
+| `vr_mode` | integer (0, 1) | no | Enables automatic VR video detection and flattening to 2D |
+| `waveform_bits` | integer | no | Peak resolution |
 | `keep_360_metadata` | integer (0 or 1) | no | Preserves 360° (spherical) video metadata in the output. |
 | `inject_360_metadata` | object | no | Specifies metadata attributes for 360° or VR180 video formats, including projection type, stereoscopic mode, and optional VR180 crop geometry. |
 
@@ -306,12 +313,27 @@ Adds watermark / logo to a video output
 
 | Name | Type | Req | Description |
 |---|---|---|---|
-| `source` | string | yes | Logo or watermark image url |
-| `x` | integer | no | Image X position |
-| `y` | integer | no | Image Y position |
+| `source` | string | yes | Logo or watermark image or overlay HTML page URL |
+| `x` | integer | yes | Image X position |
+| `y` | integer | yes | Image Y position |
 | `opacity` | float (from 0 to 1) | no | Watermark opacity |
-| `start_time` | float | no | Start time for dynamic logo |
-| `duration` | float | no | Duration for dynamic watermark |
+| `start_time` | float | no | Start time for dynamic logo or HTML overlay |
+| `duration` | float | no | Duration for dynamic logo or HTML overlay |
+| `width` | integer | no | Specifies the render width |
+| `height` | integer | no | Specifies the render height |
+| `position` | object | no | Anchors the overlay to a point in the frame |
+
+
+###### `start_encode2.query.format[].logo.position`  
+_type: object_
+
+Anchors the overlay to a point in the frame
+
+| Name | Type | Req | Description |
+|---|---|---|---|
+| `align` | string | yes | Preset logo position |
+| `margin_x` | integer | no | Horizontal margin in pixels |
+| `margin_y` | integer | no | Vertical margin in pixels |
 
 
 ##### `start_encode2.query.format[].forensic_watermark`  

@@ -6,7 +6,7 @@ recipe resource and submit the job via `start_encode2_raw`.
 
 from __future__ import annotations
 
-from mcp.server.fastmcp.prompts.base import Message, UserMessage
+from mcp.server.mcpserver.prompts.base import Message, UserMessage
 
 from .app import mcp
 
@@ -19,7 +19,12 @@ def _prompt_with_recipe(recipe_slug: str, user_intent: str) -> list[Message]:
             f"Read the recipe at resource URI `qencode://recipe/{recipe_slug}` for the "
             f"canonical JSON shape and customization notes. Apply the composition "
             f"defaults from this server's instructions. Compose the `{{\"query\": "
-            f"{{...}}}}` payload and submit via the `start_encode2_raw` tool."
+            f"{{...}}}}` payload and submit via the `start_encode2_raw` tool.\n\n"
+            f"After submit, in the SAME reply call `list_jobs` with the new "
+            f"`task_token`. If the job is already Done with a playable video URL "
+            f"(mp4/webm/HLS/DASH), also call `open_player`. If the deliverable is "
+            f"a json/txt/srt/vtt file, call `fetch_job_result` and give the user "
+            f"BOTH the file URL and the extracted content."
         )
     ]
 
@@ -99,7 +104,9 @@ def generate_thumbnails_prompt(
     return _prompt_with_recipe(
         "thumbnails",
         f"Generate thumbnails from {source}. Mode: {mode} (one of: poster, periodic, sprite, smart). "
-        f"Interval (for periodic/sprite): {interval} seconds.{dest_clause}",
+        f"Interval (for periodic/sprite): {interval} seconds.{dest_clause} "
+        f"For a single poster use output thumbnail with `time` (0.0–1.0 fraction "
+        f"of duration) or `frame_number`. Do not use `start_time` as the grab.",
     )
 
 
@@ -214,7 +221,7 @@ def check_vmaf_prompt(
 
 @mcp.prompt(
     name="add_watermark",
-    description="Burn a logo/watermark image into a video output.",
+    description="Burn a logo image or an animated HTML overlay into a video.",
 )
 def add_watermark_prompt(
     source: str,
@@ -233,7 +240,149 @@ def add_watermark_prompt(
         f"(bottom-right = x:-20,y:-20; top-right = x:-20,y:20; bottom-left = x:20,y:-20) "
         f"instead of computing an absolute coordinate — that avoids pushing the logo "
         f"off-screen. The logo is NOT auto-scaled, so pick an image small relative to "
-        f"the output resolution.",
+        f"the output resolution. If logo_url is an HTML page, set width/height for the "
+        f"render viewport (see the HTML overlay section of the recipe).",
+    )
+
+
+@mcp.prompt(
+    name="add_html_overlay",
+    description="Burn an animated HTML/CSS page as a transparent video overlay.",
+)
+def add_html_overlay_prompt(
+    source: str,
+    html_url: str,
+    destination_url: str = "",
+    width: int = 320,
+    height: int = 200,
+    x: int = 20,
+    y: int = 20,
+    start_time: float = 0.0,
+    duration: float = 0.0,
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    timing = (
+        f" Visible from {start_time}s for {duration}s."
+        if duration
+        else " Full-duration overlay unless the recipe's start_time/duration are set."
+    )
+    return _prompt_with_recipe(
+        "watermark_logo",
+        f"Encode {source} to MP4 with an HTML overlay from {html_url} at ({x}, {y}), "
+        f"viewport {width}x{height}.{timing}{dest_clause} "
+        f"`logo.source` is the HTML page URL, not a PNG. Do not tell the user "
+        f"Qencode cannot render HTML.",
+    )
+
+
+@mcp.prompt(
+    name="generate_waveform",
+    description="Generate waveform-data JSON peaks from a video or audio file.",
+)
+def generate_waveform_prompt(
+    source: str,
+    destination_url: str = "",
+    waveform_bits: int = 8,
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "waveform",
+        f"Generate waveform-data v2 JSON from {source} with waveform_bits: {waveform_bits} "
+        f"(encoder_version: 2, output: waveform).{dest_clause} "
+        f"Read the result JSON with fetch_job_result.",
+    )
+
+
+@mcp.prompt(
+    name="enable_smart_crop",
+    description="Reframe video to a target aspect ratio with subject-aware Smart Cropping.",
+)
+def enable_smart_crop_prompt(
+    source: str,
+    aspect_ratio: str = "9:16",
+    destination_url: str = "",
+    mode: str = "responsive",
+    method: str = "adaptive",
+    output_format: str = "mp4",
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "smart_crop",
+        f"Smart-crop {source} to {output_format} at aspect_ratio {aspect_ratio} "
+        f"(smart_crop: 1, mode: {mode}, method: {method}, encoder_version: 2)."
+        f"{dest_clause} Do NOT use resize_mode: crop — that is a static crop.",
+    )
+
+
+@mcp.prompt(
+    name="encode_lcevc",
+    description="Encode with LCEVC enhancement (lcevc_h264 or lcevc_hevc).",
+)
+def encode_lcevc_prompt(
+    source: str,
+    destination_url: str = "",
+    video_codec: str = "lcevc_h264",
+    lcevc_tune: str = "vmaf",
+    height: int = 1080,
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "codec_lcevc",
+        f"Encode {source} to MP4 with video_codec: {video_codec}, height: {height}, "
+        f"lcevc_tune: {lcevc_tune}, encoder_version: 2.{dest_clause} "
+        f"Do not set stitch: 2 — that tutorial sentence is not an API field.",
+    )
+
+
+@mcp.prompt(
+    name="remux_repack",
+    description="Change container without re-encoding (repack / remux).",
+)
+def remux_repack_prompt(
+    source: str,
+    container: str = "mp4",
+    destination_url: str = "",
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "repack",
+        f"Repack {source} into container {container} with output: repack "
+        f"(no video_codec / bitrate / resolution).{dest_clause}",
     )
 
 
@@ -304,8 +453,70 @@ def convert_hdr_to_sdr_prompt(
 
 
 @mcp.prompt(
+    name="ai_upscale_video",
+    description="AI-upscale a video to a higher resolution (mp4 / HLS / DASH; encoder v2).",
+)
+def ai_upscale_video_prompt(
+    source: str,
+    width: str,
+    height: str,
+    destination_url: str = "",
+    mode: str = "standard",
+    output_format: str = "mp4",
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "ai_upscaling",
+        f"AI-upscale {source} to {output_format} at {width}x{height} with "
+        f"ai_upscale: 1 and ai_upscale_mode: {mode}.{dest_clause} "
+        f"Requires encoder_version: 2; only mp4 / advanced_hls / advanced_dash. "
+        f"Use width/height (not resolution alone). Do NOT set query.upscale — "
+        f"that is a different legacy flag.",
+    )
+
+
+@mcp.prompt(
+    name="enable_vr_mode",
+    description=(
+        "Flatten VR180/360 stereoscopic video to flat 2D (vr_mode). "
+        "Not for injecting immersive 360 metadata — use inject_360_metadata for that."
+    ),
+)
+def enable_vr_mode_prompt(
+    source: str,
+    destination_url: str = "",
+    output_format: str = "mp4",
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "vr_mode",
+        f"Flatten VR/360 stereoscopic {source} to flat 2D {output_format} with "
+        f"vr_mode: 1 (encoder_version: 2). For HLS/DASH put vr_mode on each "
+        f"stream[] entry.{dest_clause} Do NOT use inject_360_metadata — that "
+        f"keeps content immersive; this recipe produces ordinary flat video.",
+    )
+
+
+@mcp.prompt(
     name="inject_360_metadata",
-    description="Inject 360° or VR180 spatial metadata for immersive playback.",
+    description=(
+        "Inject 360° or VR180 spatial metadata for immersive playback. "
+        "Not for flattening VR to 2D — use enable_vr_mode for that."
+    ),
 )
 def inject_360_metadata_prompt(
     source: str,
@@ -318,7 +529,8 @@ def inject_360_metadata_prompt(
     return _prompt_with_recipe(
         "vr_360",
         f"Encode {source} with inject_360_metadata: projection={projection}, stereo={stereo}.{vr_clause} "
-        f"Destination: {destination_url}.",
+        f"Destination: {destination_url}. Do NOT set vr_mode — that flattens to 2D; "
+        f"this recipe keeps immersive playback metadata.",
     )
 
 
@@ -353,15 +565,13 @@ def analyze_video_prompt(
         f"Analyze {source} with Video Intelligence mode '{mode}'.{dest_clause}{prompt_clause} "
         f"Source must be https://. BEFORE submitting: verify duration meets mode minimum "
         f"(description/categorization/moderation/custom ≥10s, search ≥4s) — use metadata "
-        f"job if unknown; warn user if too short. To AWAIT completion call "
-        f"`wait_for_job` ONCE (it is bounded; use timeout_seconds ~600 for AI analysis) — "
-        f"do NOT hand-roll a repeated get_job_status loop. If it returns without a terminal "
-        f"status, report the last observed status/percent verbatim, hand back the task_token "
-        f"+ status_url, and do NOT resubmit. Never invent a root cause: state the failure "
-        f"reason ONLY from error/error_description or the result file — do not blame the "
-        f"duration minimum after you already verified the clip is long enough. After "
-        f"completion the structured result lives in the JSON FILE at texts[].url + '/' + "
-        f"texts[].storage.names.json — download and parse it. The inline texts[].meta "
+        f"job if unknown; warn user if too short. Never invent a root cause: state the "
+        f"failure reason ONLY from error/error_description or the result file — "
+        f"do not blame the duration minimum after you already verified the clip "
+        f"is long enough. After completion the structured result lives in the "
+        f"JSON FILE at texts[].url + '/' + texts[].storage.names.json — call "
+        f"`fetch_job_result` and give the user the file URL plus the extracted "
+        f"content. The inline texts[].meta "
         f"(meta.categories / meta.description / meta.result) is often null even on success; "
         f"do NOT report the result as null based on meta — read the file.",
     )
@@ -404,7 +614,7 @@ def generate_smart_thumbnails_prompt(
 
 @mcp.prompt(
     name="stitch_videos",
-    description="Concatenate two or more source videos (or clips of them) into a single output. Requires encoder_version 1.",
+    description="Concatenate two or more source videos (or clips of them) into a single output. Uses encoder_version 2.",
 )
 def stitch_videos_prompt(
     sources: str,
@@ -414,7 +624,7 @@ def stitch_videos_prompt(
     return _prompt_with_recipe(
         "stitching",
         f"Stitch these inputs into one {output_format}: {sources} (comma-separated URLs, or `url@start:duration` for clips). "
-        f"Destination: {destination_url}. Remember stitch jobs need encoder_version 1.",
+        f"Destination: {destination_url}. Use encoder_version: 2.",
     )
 
 
@@ -717,4 +927,54 @@ def encode_drm_expressplay_prompt(
     return _prompt_with_recipe(
         "drm_expressplay",
         f"Encode {source} with DRM via ExpressPlay. Destination: {destination_url}.{keys_clause}",
+    )
+
+
+@mcp.prompt(
+    name="encode_drm_doverunner",
+    description="Encode with DoveRunner DRM (CPIX to cenc_drm). Not forensic watermark.",
+)
+def encode_drm_doverunner_prompt(
+    source: str,
+    destination_url: str = "",
+    output_format: str = "advanced_dash",
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "drm_doverunner",
+        f"Encode {source} as {output_format} with DoveRunner CENC (cenc_drm from CPIX)."
+        f"{dest_clause} Walk CPIX first; do not invent keys. "
+        f"This is DRM, not forensic_watermark.",
+    )
+
+
+@mcp.prompt(
+    name="encode_forensic_watermark",
+    description="Encode HLS with DoveRunner forensic (invisible A/B) watermarking.",
+)
+def encode_forensic_watermark_prompt(
+    source: str,
+    destination_url: str = "",
+) -> list[Message]:
+    dest_clause = (
+        f" Destination: {destination_url}."
+        if destination_url.strip()
+        else (
+            " Omit destination (24-hour temp storage) and disclose the expiry "
+            "to the user unless they provide a real bucket URL."
+        )
+    )
+    return _prompt_with_recipe(
+        "drm_forensic_watermark",
+        f"Encode {source} as advanced_hls with forensic_watermark (encoder_version: 2, "
+        f"libx264 only).{dest_clause} Requires the user's DoveRunner wm_key + access_key. "
+        f"Do not use logo/HTML overlay for this — that is a different feature. "
+        f"Warn that encode cost doubles (A/B variants).",
     )

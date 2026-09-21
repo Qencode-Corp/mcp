@@ -49,6 +49,7 @@ _TOOL_NAMES = (
     "wait_for_job",
     "search_qencode_docs",
     "fetch_qencode_doc",
+    "fetch_job_result",
     "list_buckets",
     "create_bucket",
     "list_objects",

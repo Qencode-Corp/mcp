@@ -38,7 +38,8 @@ No cancel/delete API on Qencode v1 — jobs run to completion; default-storage o
 
 ## Out of scope
 
-- Pagination (no list-jobs tool).
+- Pagination of account-wide job history (the transcoding API has no list-jobs
+  endpoint; `list_jobs` only hydrates `task_tokens` the caller already has).
 - Webhook signature verification (callbacks go direct to user URL).
 - Full 5xx matrix against live API (covered in L2 fakes).
 - MCP HTTP with live OAuth token (L1 mocks AS; quarterly `check_auth_qa_claims.py` for claim drift).

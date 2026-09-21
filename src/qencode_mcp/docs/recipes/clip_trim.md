@@ -8,7 +8,9 @@ needs_destination: optional (defaults to 24-hour temp storage — warn the user)
 
 # Recipe — Clip trim
 
-Use `start_time` (seconds from the beginning) and `duration` (length in seconds) on any format entry to process only a segment. Works on video outputs (`mp4`, HLS, …), audio outputs (`mp3`, `m4a`, …), thumbnails, STT, and VMAF.
+Use `start_time` (seconds from the beginning) and `duration` (length in seconds) on a format entry to process only a segment. Works on video outputs (`mp4`, HLS, …), audio outputs (`mp3`, `m4a`, …), STT, and VMAF.
+
+`start_time` is **clip trim**, not a thumbnail grab. A singular `thumbnail` still needs `time` (0.0–1.0 fraction) or `frame_number` — see `qencode://recipe/thumbnails`.
 
 ## Trim to MP4
 
@@ -57,8 +59,7 @@ This encodes seconds 60–90 of the source.
       },
       {
         "output": "thumbnail",
-        "start_time": 130.0,
-        "duration": 1.0,
+        "time": 0.5,
         "resolution": 720,
         "destination": { "url": "s3://us-west.s3.qencode.com/yourbucket/poster.jpg" }
       }
@@ -67,7 +68,7 @@ This encodes seconds 60–90 of the source.
 }
 ```
 
-Each format entry has its own `start_time` / `duration` window.
+The MP4 is trimmed to seconds 120–165. The poster uses `time: 0.5` (midpoint of the **full** source). Do not put `start_time` on the thumbnail in place of `time` / `frame_number`.
 
 ## Reading the result
 
@@ -82,6 +83,6 @@ See also: `qencode://recipe/stitching` (multi-source concatenation — different
 
 ## Gotchas
 
-- `start_time` + `duration` are in **seconds**, not frames. For frame-accurate thumbnail grabs use `frame_number` on `thumbnail` output instead.
+- `start_time` + `duration` are in **seconds**, not frames. They do not pick a poster frame — for that use `time` (0–1) or `frame_number` on `output: "thumbnail"`.
 - Trimming does not change the output filename — name your destination explicitly if you store many clips.
 - For stitching multiple sources, use `stitch[]` instead (`qencode://recipe/stitching`).

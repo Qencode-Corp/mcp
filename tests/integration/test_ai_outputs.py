@@ -19,6 +19,12 @@ frame-sampling with "Unable to process video file").
 Outputs are submitted WITHOUT a ``destination`` so results land in Qencode's
 24-hour temp bucket and the result files are fetchable with no credentials
 (same pattern as ``test_e2e``).
+
+The VI and ai_detection tests also read their result file through
+``fetch_job_result`` (QCD-4560) and cross-check it against a plain
+unauthenticated GET. That is the only automated proof that the server-side
+read works against the real temp bucket — the barrier it exists to bypass
+(robots.txt 403 + Cloudflare bot management) cannot be reproduced offline.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import pytest
 from tests.integration._support.call_context import DirectCallContext
 from tests.integration._support.job_budget import JobBudget
 from tests.integration._support.naming import payload_tag
+from tests.integration._support.poll import poll_until_terminal
 from tests.integration._support.seed import SeedVideo
 from tests.integration._support.tool_schemas import validate_tool_output
 
@@ -70,6 +77,26 @@ async def _get_json(url: str) -> dict:
         return resp.json()
 
 
+async def _tool_result_json(mcp_ctx: DirectCallContext, url: str) -> dict:
+    """Read the same result file through ``fetch_job_result`` (QCD-4560).
+
+    This is the only layer that can prove the tool's reason for existing: the
+    temp bucket answers ``robots.txt`` with 403 and sits behind Cloudflare bot
+    management, so a client-side fetcher gets "failed to fetch" where the RS
+    succeeds. ``_get_json`` above is the unauthenticated control — asserting
+    both agree also rules out the tool mangling the body (sanitisation strips
+    characters from ``result_content``, so ``result_json`` is what a caller
+    should trust for structure).
+    """
+    out = await mcp_ctx.call_tool("fetch_job_result", {"url": url})
+    validate_tool_output("fetch_job_result", out)
+    assert out["truncated"] is False, f"result file unexpectedly truncated: {out['size_bytes']}"
+    assert out["size_bytes"] > 0, f"result file is empty: {out}"
+    parsed = out.get("result_json")
+    assert isinstance(parsed, dict), f"result file did not parse as a JSON object: {out}"
+    return parsed
+
+
 async def _head(url: str) -> httpx.Response:
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as http:
         return await http.head(url)
@@ -103,9 +130,8 @@ async def test_video_intelligence_categorization_e2e(
             "payload": payload_tag("vi_categorization_e2e"),
         },
     )
-    final = await mcp_ctx.call_tool(
-        "wait_for_job",
-        {"task_token": submitted["task_token"], "timeout_seconds": 480, "poll_interval": 10},
+    final = await poll_until_terminal(
+        mcp_ctx, submitted["task_token"], timeout_seconds=480, poll_interval=10
     )
     assert final.get("status") == "completed", f"unexpected terminal state: {final}"
 
@@ -118,6 +144,12 @@ async def test_video_intelligence_categorization_e2e(
     assert isinstance(categories, list) and categories, f"bad categorization payload: {result}"
     first = categories[0]
     assert "name" in first and "rating" in first, f"bad category entry: {first}"
+
+    # Same file through the tool an agent actually uses.
+    via_tool = await _tool_result_json(mcp_ctx, file_url)
+    assert via_tool.get("categories") == categories, (
+        f"fetch_job_result disagrees with a direct read: {via_tool}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -148,9 +180,8 @@ async def test_ai_detection_e2e(
             "payload": payload_tag("ai_detection_e2e"),
         },
     )
-    final = await mcp_ctx.call_tool(
-        "wait_for_job",
-        {"task_token": submitted["task_token"], "timeout_seconds": 480, "poll_interval": 10},
+    final = await poll_until_terminal(
+        mcp_ctx, submitted["task_token"], timeout_seconds=480, poll_interval=10
     )
     assert final.get("status") == "completed", f"unexpected terminal state: {final}"
 
@@ -158,6 +189,11 @@ async def test_ai_detection_e2e(
     assert file_url, f"no ai_detection result file in terminal status: {final}"
     result = await _get_json(file_url)
     assert "verdict" in result, f"ai_detection payload missing verdict: {result}"
+
+    via_tool = await _tool_result_json(mcp_ctx, file_url)
+    assert via_tool.get("verdict") == result["verdict"], (
+        f"fetch_job_result disagrees with a direct read: {via_tool}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -183,9 +219,8 @@ async def test_smart_thumbnail_e2e(
             "payload": payload_tag("smart_thumbnail_e2e"),
         },
     )
-    final = await mcp_ctx.call_tool(
-        "wait_for_job",
-        {"task_token": submitted["task_token"], "timeout_seconds": 480, "poll_interval": 10},
+    final = await poll_until_terminal(
+        mcp_ctx, submitted["task_token"], timeout_seconds=480, poll_interval=10
     )
     assert final.get("status") == "completed", f"unexpected terminal state: {final}"
 
@@ -243,9 +278,8 @@ async def test_get_job_status_detailed_multi_rendition(
             "payload": payload_tag("detailed_multi_rendition"),
         },
     )
-    final = await mcp_ctx.call_tool(
-        "wait_for_job",
-        {"task_token": submitted["task_token"], "timeout_seconds": 480, "poll_interval": 10},
+    final = await poll_until_terminal(
+        mcp_ctx, submitted["task_token"], timeout_seconds=480, poll_interval=10
     )
     assert final.get("status") == "completed", f"unexpected terminal state: {final}"
 

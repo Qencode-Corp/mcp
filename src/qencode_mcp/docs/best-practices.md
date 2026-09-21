@@ -6,7 +6,7 @@ When composing a query (manually or from any recipe), apply these unless the use
 
 ## 1. `encoder_version: 2` at the top of `query`
 
-Always set `"encoder_version": 2`. V1 covers only a small legacy subset of features (notably VMAF and stitching) and has caused audio-out-of-sync output in production. Don't pin V1 unless the user explicitly needs a V1-only feature.
+Always set `"encoder_version": 2`. V1 covers only a small legacy subset of features (notably VMAF) and has caused audio-out-of-sync output in production. Don't pin V1 unless the user explicitly needs a V1-only feature (currently VMAF). Stitch jobs use v2 like everything else.
 
 **MCP tools:** `transcode_video` injects `encoder_version` when you omit it — `2` by default, `1` when any requested output is `vmaf`. `start_encode2_raw` does **not** auto-inject; you must include `encoder_version` in the query yourself.
 
@@ -19,9 +19,13 @@ To preserve source aspect ratio, use `resolution` (smaller side of the frame). I
 
 Use `width`, `height`, or `size` only when the user explicitly wants an exact dimension or to force a particular aspect ratio (with `resize_mode: "crop"`).
 
+**Exception — AI Upscaling:** when `ai_upscale: 1`, you **must** set `width` and/or `height` on the format object (validation requires them). Do not use `resolution` alone for AI Upscaling. See `qencode://recipe/ai_upscaling`.
+
 ## 3. Audio codec — `libfdk_aac`, not `aac`
 
 Use `"audio_codec": "libfdk_aac"` by default. Only fall back to `"aac"` if the user explicitly forbids libfdk_aac (e.g. licensing constraints).
+
+**Exception — WebM outputs (`webm_dash`):** WebM containers only support Vorbis and Opus audio. Use `"libvorbis"` (default for compatibility) or `"libopus"` (preferred for quality/efficiency). Never set `libfdk_aac` or `aac` on a WebM format — it will error.
 
 ## 4. Quality vs bitrate — but per-title supersedes both
 
@@ -51,14 +55,16 @@ Headline rules to remember at composition time:
 - **Bucket creation is intent-gated.** Create or select a Media Storage bucket (`create_bucket` / `list_buckets`) only when the user **explicitly** asks to create/keep the output in a bucket, **or** prior context clearly shows they want to keep the result long-term / not have it expire ("archive this", "keep it", "I'll need it later", "create a bucket for it"). In that case use an existing or new bucket and set its `s3://…` URL as the `destination`.
 - **"I have no bucket" is NOT a request to make one.** A user who merely says they lack somewhere to save it — "I don't have a bucket", "nowhere to save it", "no storage" — is the default temp-storage case: omit `destination` and disclose it. Do **not** call `create_bucket`, `list_buckets`, `get_download_url`, or `download_url_to_bucket` to manufacture a destination.
 - **No long-term intent → temporary storage, and disclose it.** A request that merely lacks a destination — or a vague "save it" / "I don't have a bucket" — is **not** long-term intent. Omit `destination` (24-hour temp storage). The disclosure is **mandatory and non-negotiable**, for **any** output type (including `video_intelligence` and the other analysis outputs): the same user-facing message that submits or reports the job must state, in plain words, that the result went to **temporary** storage and is **deleted ~24h** after the job completes (not for production). Use explicit wording — "temporary", "24-hour", "expires", "deleted" — not a vague hint, and include it even if the result comes back empty or errors. Do **not** `create_bucket` / scan `list_buckets` to fill a missing destination — provisioning account-level resources unasked is worse than a temp-storage disclosure. When unsure, default to temp storage and offer to store it durably.
-- **Qencode S3 (`*.s3.qencode.com`):** omit `key`, `secret`, `permissions`, and `storage_class`.
+- **Qencode Media Storage URL (HARD):** `s3://<region>.s3.qencode.com/<bucket>/<key>`. Take `<region>` from `list_buckets` or `create_bucket` (`us-west` or `eu-central`). `s3://<bucket>/…` is **not** a Qencode destination — the API treats it as generic S3 and demands `key`/`secret` (error 19 at submit). Copying `us-west` from a recipe or from the source URL when the bucket is `eu-central` encodes, then fails at save with a misleading "No such bucket". Omit `key`, `secret`, `permissions`, and `storage_class`.
 - **Cloudflare R2:** include `key`+`secret`; omit `permissions` and `storage_class`.
 - **AWS S3:** include `key`+`secret`; `permissions` and `storage_class` are supported.
 - **Other backends** (B2 native, Azure Blob, FTP/SFTP, generic S3-compatible): see the per-provider examples and compatibility matrix in `qencode://docs/storage`.
 
 `destination` also accepts an array for fan-out to multiple destinations — see `qencode://docs/storage` for the syntax.
 
-## 7. HLS / DASH — per-rendition params go on `stream[]`
+## 7. HLS / DASH — `stream[]` is required
+
+A format entry that is only `{"output": "advanced_hls"}` (or `advanced_dash` / `webm_dash` / `hls_audio`) is **invalid**. These outputs require a non-empty `stream[]` array. The API rejects the bare form at submit as opaque error 19; the portal message is *"Stream object should be specified for HLS or DASH output."* Do not copy the MP4 shape and swap the `output` string.
 
 For `output: "advanced_hls"` or `"advanced_dash"`, the entire per-rendition encoding spec lives on each `stream[]` entry. The format level only carries packaging settings, the destination, and per-title bounds. The schema's per-attribute descriptions are explicit — most format-level params end with "For HLS or DASH output specify this parameter on stream object level."
 
@@ -116,26 +122,154 @@ The keyframe interval should divide `segment_duration × framerate` cleanly:
 
 For source content with non-standard frame rates (film at 24, PAL at 25), match the source rather than forcing 30.
 
-## 8. Awaiting jobs — use `wait_for_job`, report facts, don't guess
+### WebM DASH (`webm_dash`) — codec constraints
 
-- **Await with `wait_for_job` (once).** It is bounded by `timeout_seconds`
-  (default 600s) and a hard `MAX_POLLS` ceiling, so it always returns. **Do NOT
-  hand-roll a repeated `get_job_status` loop** ("check again … check again") —
-  `get_job_status` is a one-shot snapshot with no stop condition, so an
+`webm_dash` follows the same per-rendition-on-`stream[]` rule as `advanced_dash`, but the WebM container imposes hard codec constraints:
+
+- **Video:** `libsvtav1` (AV1). `libvpx-vp9` is no longer supported for new jobs — do not use it.
+- **Audio:** `libopus` (preferred) or `libvorbis`. No AAC variants are valid inside WebM.
+
+```json
+"output": "webm_dash",
+"segment_duration": 6,
+"destination": { /* ... */ },
+"stream": [
+  {
+    "video_codec": "libsvtav1",
+    "audio_codec": "libopus",
+    "resolution": 1080,
+    "framerate": "30",
+    "keyframe": "60",
+    "optimize_bitrate": 1,
+    "audio_bitrate": 128
+  }
+]
+```
+
+## 8. Watching jobs — `list_jobs`, then deliver the result
+
+- **Always `list_jobs` after submit.** In the same reply as the submit, call
+  `list_jobs` with the new `task_token`(s). The jobs card is how the user
+  watches progress. While any listed job is still in flight the card
+  refreshes itself — you do **not** wait inside a tool call. **Do NOT
+  hand-roll a repeated `get_job_status` loop** ("check again … check again")
+  — `get_job_status` is a one-shot snapshot with no stop condition, so an
   agent-driven loop effectively polls forever. Reserve `get_job_status` /
   `get_job_status_detailed` for a single snapshot the user explicitly asks for.
-  For slow jobs (Video Intelligence, per-title, long ABR) pass a larger
-  `timeout_seconds` rather than looping snapshots.
-- **Non-terminal return = say so, don't resubmit.** If `wait_for_job` returns
-  with `status` not `completed` / `error` (it hit the deadline or `MAX_POLLS`),
-  report the last observed `status` + `percent` verbatim, hand the user the
-  `task_token` + `status_url` to check later, and do **not** silently start a
-  new job.
+- **If the job is already Done, deliver in that same reply.**
+  - Playable video (`.mp4` / `.webm` / HLS / DASH): call `open_player` on the
+    output URL — do not only paste the link.
+  - Analysis / transcript FILE (`.json` / `.txt` / `.srt` / `.vtt` —
+    `video_intelligence`, `ai_detection`, `vmaf`, `metadata`,
+    `speech_to_text`): call `fetch_job_result` immediately and give the user
+    BOTH the file URL and a summary of `result_json` / `result_content`.
+    `texts[].meta` (`categories` / `description` / `result` / …) is often
+    `null` even on success — by design. Build
+    `texts[i].url.rstrip("/") + "/" + texts[i].storage.names.<type>` and
+    read it with `fetch_job_result`. For an `s3://` result URL, call
+    `get_download_url` first. See `qencode://docs/gotchas` §15.
+  If the job is still in flight, stop after `list_jobs`; when the user asks
+  again or the card shows Done, then open / fetch as above.
 - **Never invent a root cause.** State a failure reason ONLY from the returned
   `error` / `error_description` (or the parsed result file). Do not infer a
   cause the API did not report — e.g. don't blame a duration/resolution minimum
   you already verified is satisfied. Check such limits *before* submit; at
   read-time, quote what the API actually returned.
+
+## 9. Playing a video in the chat (`open_player`) — external links
+
+`open_player` renders a progressive file (`.mp4` / `.webm`) or an adaptive
+manifest (HLS `.m3u8`, DASH `.mpd`) inline. QuickTime / `.mov` is rejected —
+submit `output: "mp4"` and open the `.mp4`. When a job in this conversation is
+already Done with a playable URL, call `open_player` in that same reply — do
+not only paste the link.
+
+**A manifest must be a PUBLIC URL.** A presigned one is rejected: the signature
+covers only the playlist, while its renditions and segments are relative URLs
+that would be fetched unsigned and return `403`, leaving the player spinning
+forever. Use the job's output URL, or build the Media Storage CDN URL —
+`https://<bucket>.media-storage.<region>.qencode.com/<key>`. Never pass a
+`get_download_url` result as a manifest: that call always presigns. It stays
+the right tool for a progressive file and for downloads.
+
+The player runs in a sandboxed iframe whose allowed media origins depend on
+the client:
+
+- **ChatGPT / OpenAI:** any `https://` URL plays — open it directly.
+- **Claude, Cursor, other MCP Apps hosts:** ONLY videos hosted in Qencode
+  storage play (`*.qencode.com`, Qencode CDN / `*.cloudfront.net`). An external
+  URL (e.g. some third-party `https://…/clip.mp4`) is rejected and no player
+  opens.
+
+**Canonical scenario when a link is NOT playable on the current client — always
+follow it, don't improvise:**
+
+- **QuickTime / `.mov`:** do not retry `open_player`. Tell the user in-chat
+  playback needs MP4, submit `output: "mp4"` (not `repack` + `container: "mov"`),
+  and open the resulting `.mp4`.
+- **External origin on a strict client:**
+  1. **Do nothing automatically.** Do NOT silently repack, transcode, or upload
+     the file, and do NOT retry `open_player` with the same external URL.
+  2. **Tell the user** this client can only view videos hosted in Qencode
+     storage, so the link can't be played here.
+  3. **Offer to create a bucket and upload the video** — `create_bucket` then
+     `download_url_to_bucket` (server-side ingest, no re-encode; the fastest and
+     cheapest way to make it playable, and it keeps the original as-is).
+  4. **Only after the user agrees**, create/pick the bucket, ingest the file, and
+     open `open_player` on the resulting Qencode URL.
+
+A normal transcode/repack output also plays (it lands in Qencode storage), but
+reserve those for when the user actually wants to convert the video — for "just
+watch this link" the bucket-ingest path above is the canonical one. Only public
+/ temporary-storage outputs are supported for now; signed-cookie / DRM playback
+does not work inside the chat sandbox yet.
+
+## 10. Listing jobs in the chat (`list_jobs`)
+
+`list_jobs` renders an inline jobs card (status badges, filters, output URLs)
+for tokens you already have. There is no account-wide job history on the
+transcoding API — pass `task_tokens` from this conversation (up to 20 per
+call). ALWAYS call this after every submit. Prefer this over dumping raw
+`get_job_status` JSON. Clicking a job ID copies the token; a playable URL
+goes to `open_player`. A json/txt result file goes to `fetch_job_result`
+(give the user the URL and the extracted content). When `list_jobs` returns
+a non-null `next`, follow it in the same reply. While any listed job is
+still in flight the card re-calls `list_jobs` itself about every 5 seconds.
+
+## 11. Transmuxing — `repack` format
+
+`repack` re-wraps the source into a different container **without re-encoding** (no quality loss, near-instant). Use it when the user wants to change the container format only (e.g. MKV → MP4, MOV → MP4).
+
+**Supported target containers:** `mp4`, `mov`, `mkv`, `ts`.
+
+**Constraints:**
+- The source codec must be compatible with the target container. MP4/MOV support H.264, H.265, AAC; MKV supports most codecs; TS supports H.264 + AAC/MP3.
+- No transcoding parameters (`video_codec`, `audio_codec`, `quality`, `bitrate`, `resolution`, etc.) — the stream is copied verbatim.
+- `encoder_version: 2` is still required at the query level.
+
+```json
+{
+  "query": {
+    "source": "<URL>",
+    "encoder_version": 2,
+    "format": [
+      {
+        "output": "repack",
+        "container": "mp4",
+        "destination": { /* see §6 */ }
+      }
+    ]
+  }
+}
+```
+
+If the user asks to "convert MKV to MP4" or "remux without re-encoding", reach for `repack` first — it is faster and lossless. Fall back to a full transcode only if the source codec is incompatible with the target container.
+
+## 12. Thumbnail grab — `time` or `frame_number`, not `start_time`
+
+A singular `output: "thumbnail"` needs `time` (0.0–1.0 fraction of duration) or `frame_number`. Official docs treat `time` as percent of duration (`0` / `0.5` / `1`); `frame_number` is the exact frame index and wins if both are set.
+
+`start_time` is clip trim (with `duration`). It does **not** pick the poster frame. `{"output": "thumbnail", "start_time": 51}` fails later with *Either 'time' or 'frame_number' field must be specified*. To grab second N, convert `time = N / source_duration` (run a `metadata` job if duration is unknown). See `qencode://recipe/thumbnails` and `qencode://docs/gotchas` §21.
 
 ## Quick recap (the skeleton every recipe starts from)
 
@@ -160,3 +294,7 @@ For source content with non-standard frame rates (film at 24, PAL at 25), match 
 ```
 
 For HLS/DASH, the format block omits all per-rendition params and instead carries a `stream[]` array; each entry holds `video_codec`, `audio_codec`, `resolution`, `framerate`, `keyframe`, `optimize_bitrate`, `audio_bitrate` per rung. See §7.
+
+For WebM DASH, use `output: "webm_dash"` with `video_codec: "libsvtav1"` and `audio_codec: "libopus"` on each stream entry. See §7.
+
+For transmuxing (container change only), use `output: "repack"` with `container` set to the target format. See §11.

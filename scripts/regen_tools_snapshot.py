@@ -22,10 +22,12 @@ async def main() -> None:
     from tests._support.auth import mint_access_token
     from tests._support.mcp_http import McpStreamableClient
     from tests._support.mocks import register_upstream_mocks
-    from tests._support.protocol import fetch_tools_list
-    from tests._support.snapshots import dump_tools_snapshot
+    from tests._support.protocol import fetch_prompts_list, fetch_tools_list
+    from tests._support.snapshots import dump_prompts_snapshot, dump_tools_snapshot
 
-    snapshot = ROOT / "tests" / "protocol" / "tools_list.snapshot.json"
+    tools_snapshot = ROOT / "tests" / "protocol" / "tools_list.snapshot.json"
+    prompts_snapshot = ROOT / "tests" / "protocol" / "prompts_list.snapshot.json"
+    hashes_path = ROOT / "tests" / "protocol" / "tool_description_hashes.json"
     resource = __import__("os").environ["MCP_RESOURCE_URL"]
 
     with respx.mock(assert_all_called=False) as router:
@@ -35,10 +37,10 @@ async def main() -> None:
             portal_derive_url=__import__("os").environ["PORTAL_DERIVE_URL"],
             qencode_api_base=__import__("os").environ["QENCODE_API_BASE"],
         )
-        from qencode_mcp.server.app import mcp
+        from qencode_mcp.server.app import build_http_app, mcp, reset_http_session
 
-        mcp._session_manager = None
-        app = mcp.streamable_http_app()
+        reset_http_session()
+        app = build_http_app()
         token = mint_access_token(
             resource_url=resource,
             as_issuer=__import__("os").environ["AS_ISSUER"],
@@ -47,12 +49,34 @@ async def main() -> None:
             client = McpStreamableClient(app, base_url=resource, bearer_token=token)
             try:
                 tools = await fetch_tools_list(client)
+                prompts = await fetch_prompts_list(client)
             finally:
                 await client.close()
-        mcp._session_manager = None
+        reset_http_session()
 
-    dump_tools_snapshot(snapshot, tools)
-    print(f"Wrote {snapshot}")
+    dump_tools_snapshot(tools_snapshot, tools)
+    dump_prompts_snapshot(prompts_snapshot, prompts)
+
+    import hashlib
+    import json
+
+    payload = json.loads(hashes_path.read_text(encoding="utf-8"))
+    payload["hashes"] = dict(
+        sorted(
+            (
+                t["name"],
+                hashlib.sha256(t["description"].encode("utf-8")).hexdigest(),
+            )
+            for t in json.loads(tools_snapshot.read_text(encoding="utf-8"))
+        )
+    )
+    hashes_path.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    print(f"Wrote {tools_snapshot}")
+    print(f"Wrote {prompts_snapshot}")
+    print(f"Wrote {hashes_path}")
 
 
 if __name__ == "__main__":

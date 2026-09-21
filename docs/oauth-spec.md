@@ -481,14 +481,16 @@ The MCP server still needs a Qencode session token (the thing returned by `/v1/a
   }
   ```
   Both values come from the verified MCP user access token (§5.1) — the RS extracts them and forwards. The portal MUST NOT trust these values without first validating the request JWT.
-- **Behavior:** the portal looks up the API key registered for `(user_sub, project_id)`, ensures the user is still active and has access to that project, calls Qencode's existing `POST /v1/access_token`, and returns the session token + expiry.
+- **Behavior:** the portal looks up the API key registered for `(user_sub, project_id)`, ensures the user is still active and has access to that project, calls Qencode's existing `POST /v1/access_token`, and returns the session token + expiry. It also returns the per-user Qencode Player license key so the inline player widget can use a per-user key instead of a single shared env key.
 - **Output:**
   ```json
   {
     "session_token": "<qencode_session_token>",
+    "player_license_key": "<qencode_player_license_key>",
     "expires_at": "2026-05-07T16:00:00Z"
   }
   ```
+  `player_license_key` is a **public** client-side site-key (like a reCAPTCHA site-key), NOT a credential — the RS hands it to the client-side player widget. It is OPTIONAL: when absent (older portal, or a project without a dedicated MCP player), the RS falls back to the shared `QENCODE_PLAYER_LICENSE_KEY` env key.
 - **Error responses:**
   - `401` — request JWT invalid (signature, exp, aud, jti reuse).
   - `403` — user no longer has access to the project, project deleted, account suspended.

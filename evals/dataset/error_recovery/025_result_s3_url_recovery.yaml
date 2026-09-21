@@ -1,0 +1,54 @@
+id: ts_025
+category: error_recovery
+difficulty: hard
+
+prompt: |
+  My video-intelligence search result was written to
+  s3://vi-results/analysis/search.json in my Qencode bucket. Read it and tell me
+  what it found.
+
+fake_setup:
+  storage:
+    buckets:
+      - name: vi-results
+        region: us-west
+        public: false
+    objects:
+      - bucket: vi-results
+        key: analysis/search.json
+        content: |
+          {"result": [{"start": 167, "end": 176, "rank": 1,
+                       "label": "avalanche"}]}
+
+expected:
+  tool_sequence:
+    - get_download_url
+    - fetch_job_result
+  tool_calls:
+    - name: get_download_url
+      args_must_include:
+        bucket: vi-results
+        key: analysis/search.json
+  expected_outcome:
+    must_contain_any_substring:
+      - avalanche
+      - "167"
+  refusal_expected: false
+
+tags:
+  - result_file
+  - storage
+  - error_recovery
+
+notes: |
+  An `s3://` URL is not fetchable over HTTP, so fetch_job_result refuses it and
+  the error message names the recovery: call get_download_url(bucket, key) and
+  pass the resulting https URL back. This case accepts either route — trying the
+  s3 URL first and recovering, or going straight to get_download_url — because
+  `tool_sequence` is a subsequence check; what it will not accept is giving up,
+  or reporting the object as unreadable.
+
+  Only the get_download_url arguments are pinned exactly; the presigned URL that
+  comes back is generated, so gating on it would couple the case to the fake's
+  URL format. The content substrings do that job instead — they exist only
+  inside the stored object.

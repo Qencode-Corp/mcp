@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from tests.unit._fakes.storage import FakeStorage
 
 _DEFAULT_SESSION_TOKEN = "fake-qencode-session-token"
+_DEFAULT_PLAYER_LICENSE_KEY = "fake-player-license-key"
 
 
 def register_upstream_mocks(
@@ -39,6 +40,7 @@ def register_upstream_mocks(
             200,
             json={
                 "session_token": _DEFAULT_SESSION_TOKEN,
+                "player_license_key": _DEFAULT_PLAYER_LICENSE_KEY,
                 "expires_in": 3600,
                 "expires_at": expires_at,
             },

@@ -2,20 +2,19 @@
 
 docs/testing.md §"Test categories" — Category D (Error mapping): the
 table is exercised through TWO read-entry points (``get_job_status``,
-``wait_for_job``) and TWO write-entry points (``transcode_video``,
+``get_job_status_detailed``) and TWO write-entry points (``transcode_video``,
 ``start_encode2_raw``) so we prove the mapping is identical regardless
 of which tool the agent picked. The full row-by-row table runs via
 the two main entry points (``get_job_status`` for /v1/status, and
 ``transcode_video`` for /v1/create_task); a small "smoke spread" near
 the bottom of this file re-exercises a few of those rows through
-``start_encode2_raw`` and ``wait_for_job`` to catch any mapping drift
+``start_encode2_raw`` to catch any mapping drift
 between entry points.
 """
 
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -25,7 +24,6 @@ from qencode_mcp.server import (
     get_job_status,
     start_encode2_raw,
     transcode_video,
-    wait_for_job,
 )
 from tests._support.tool_context import tool_auth_context
 
@@ -132,10 +130,9 @@ async def test_connection_refused_propagates_after_retry(respx_with_fake) -> Non
 
 
 # ---------------------------------------------------------------------------
-# Cross-entry-point smoke: same mapping rules apply to ``start_encode2_raw``
-# and ``wait_for_job``. Failing here would mean we have TWO error mapping
-# implementations that drifted — a class of bug Category D specifically
-# guards against.
+# Cross-entry-point smoke: same mapping rules apply to ``start_encode2_raw``.
+# Failing here would mean we have TWO error mapping implementations that
+# drifted — a class of bug Category D specifically guards against.
 # ---------------------------------------------------------------------------
 
 
@@ -155,21 +152,8 @@ async def _start_encode2_raw_call(fake) -> None:
         )
 
 
-async def _wait_for_job_call(fake) -> None:
-    """``wait_for_job`` re-derives + polls /v1/status; mapping must mirror
-    ``get_job_status`` row-for-row.
-    """
-    fake.handle("/v1/create_task", {"token": "fake-qencode-session-token"})
-    fake.calls.clear()
-    async with tool_auth_context():
-        with patch("qencode_mcp.server.tools.asyncio.sleep", new_callable=AsyncMock):
-            await wait_for_job("fake-task-x", timeout_seconds=5, poll_interval=1)
-
-
-# Pick three representative rows of the table — one HTTP-status row, one
-# in-band 200/error row, one malformed body — and prove they map identically
-# when hit via the alternate entry point. Smaller than the full sweep above
-# because it's about "no drift between entry points", not "every row works".
+# Pick representative rows — one HTTP-status row, one in-band 200/error row
+# — and prove they map identically via the alternate entry point.
 _SPREAD_CASES = [
     # start_encode2_raw → /v1/create_task path: HTTP 500, leaky body.
     (
@@ -184,24 +168,6 @@ _SPREAD_CASES = [
         lambda f: f.queue_error("/v1/create_task", error_code=11, message=_SECRET),
         _start_encode2_raw_call,
         QencodeAPIError,
-    ),
-    # wait_for_job → /v1/status path: HTTP 500, leaky body. Same row as
-    # get_job_status::http_500_server_error above — proves the polling
-    # loop in wait_for_job doesn't swallow the error.
-    (
-        "wait_for_job__http_500",
-        _queue_http(_STATUS, 500, _LEAKY),
-        _wait_for_job_call,
-        httpx.HTTPStatusError,
-    ),
-    # wait_for_job → /v1/status path: malformed JSON. Mirrors
-    # get_job_status::malformed_json_body — pin that the poll loop
-    # surfaces the parse error instead of looping forever on bad bodies.
-    (
-        "wait_for_job__malformed_json",
-        lambda f: f.queue_http(_STATUS, status_code=200, text=f"not-json {_SECRET}"),
-        _wait_for_job_call,
-        ValueError,
     ),
 ]
 

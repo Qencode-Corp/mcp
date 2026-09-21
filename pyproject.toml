@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qencode-mcp"
-version = "1.1.0"
+version = "1.2.0"
 description = "Model Context Protocol server for the Qencode Transcoding API"
 readme = "README.md"
 license = { text = "MIT" }
@@ -22,21 +22,50 @@ classifiers = [
     "Topic :: Multimedia :: Video :: Conversion",
 ]
 dependencies = [
-    # Upper bound is load-bearing: the tools/list snapshot + description
-    # hash pins (tests/protocol/) encode the exact docstring formatting the
-    # SDK emits, which changed across minor releases (older SDKs dedented
-    # docstrings, 1.19+ preserves indentation). A fresh minor can silently
-    # turn the offline suite red. Bump this range only alongside a snapshot
-    # regen: `python scripts/regen_tools_snapshot.py` +
-    # `python scripts/regen_description_hashes.py`. Floor 1.17 is the first
-    # release exposing `build_resource_metadata_url`, which auth.py imports.
-    "mcp>=1.19.0,<1.20",
-    "httpx>=0.27.0",
-    # PyJWT 2.10+ regressed ES256 signature encoding in a way that
-    # jwcrypto (used by portal-qa) rejects with "The specified alg
-    # value is not allowed". See bridge.py + tests/integration. Bump
-    # the upper bound only after verifying end-to-end against portal-qa.
-    "pyjwt[crypto]>=2.8.0,<2.10",
+    # Exact runtime lock, verified end to end on the QA deploy. A fresh
+    # `pip install -e .` must resolve identically on stage / QA / prod, so
+    # the tools/list snapshot + description hash pins (tests/protocol/)
+    # stay valid — they encode the exact docstring formatting the SDK
+    # emits, which has changed across releases. Bump the whole set
+    # together after a verified upgrade; do not reopen ranges. A bump
+    # needs a snapshot regen: `python scripts/regen_tools_snapshot.py` +
+    # `python scripts/regen_description_hashes.py`. mcp 2.1.1 is the
+    # protocol floor (revision 2026-07-28); we ship the QA-tested 2.2.0.
+    "mcp==2.2.0",
+    "mcp-types==2.2.0",
+    "httpx==0.28.1",
+    "httpx2==2.12.0",
+    # PyJWT 2.10+ was reported to regress ES256 signature encoding so
+    # jwcrypto (used by the portal) rejected it with "The specified alg
+    # value is not allowed". 2.13.0 round-trips through jwcrypto; keep
+    # this pin (see bridge.py + tests/integration).
+    "pyjwt[crypto]==2.13.0",
+    "cryptography==50.0.1",
+    "cffi==2.1.1",
+    "pycparser==3.0",
+    "anyio==4.15.1",
+    "httpcore==1.0.9",
+    "httpcore2==2.12.0",
+    "certifi==2026.7.22",
+    "idna==3.19",
+    "h11==0.16.0",
+    "pydantic==2.13.5",
+    "pydantic-core==2.46.5",
+    "annotated-types==0.8.0",
+    "typing-extensions==4.16.0",
+    "typing-inspection==0.4.4",
+    "starlette==1.6.0",
+    "sse-starlette==3.4.11",
+    "uvicorn==0.52.4",
+    "click==8.5.0",
+    "python-multipart==0.0.32",
+    "jsonschema==4.26.0",
+    "jsonschema-specifications==2025.9.1",
+    "referencing==0.37.0",
+    "rpds-py==2026.6.3",
+    "attrs==26.1.0",
+    "opentelemetry-api==1.44.0",
+    "truststore==0.10.4",
 ]
 
 [project.optional-dependencies]
@@ -75,6 +104,11 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# HTML/JS template lives in this module (same pattern as widgets.py, but the
+# jobs card markup has longer inline style strings).
+"src/qencode_mcp/server/jobs_widget.py" = ["E501"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

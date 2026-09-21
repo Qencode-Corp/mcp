@@ -21,6 +21,27 @@ _HIT = {
     "additionalProperties": False,
 }
 
+_SUBMIT_SUCCESS = {
+    "type": "object",
+    "properties": {
+        "task_token": {"type": "string"},
+        "status_url": {"type": ["string", "null"]},
+        "upload_url": {"type": ["string", "null"]},
+    },
+    "required": ["task_token"],
+    "additionalProperties": False,
+}
+
+# Agent-recoverable composition misses return ``{"error": "..."}`` as a
+# successful MCP result (same envelope as ``fetch_qencode_doc`` on an unknown
+# URI) instead of raising. ``oneOf`` keeps the happy-path shape closed.
+_AGENT_ERROR = {
+    "type": "object",
+    "properties": {"error": {"type": "string"}},
+    "required": ["error"],
+    "additionalProperties": False,
+}
+
 # Mirrors tests/integration/contract/schemas/tool_get_job_status.json.
 # Kept open (``additionalProperties: True``) because Qencode's /v1/status is a
 # passthrough whose shape evolves over time — the contract test enumerates the
@@ -76,30 +97,90 @@ _STATUS_OBJECT = {
     "additionalProperties": True,
 }
 
+_JOB_OUTPUT = {
+    "type": "object",
+    "properties": {
+        "format": {"type": "string"},
+        "url": {"type": "string"},
+        "size": {"type": "string"},
+    },
+    "required": ["format", "url", "size"],
+    "additionalProperties": False,
+}
+
+_JOB_ROW = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "project": {"type": "string"},
+        "len": {"type": "string"},
+        "size": {"type": "string"},
+        "fmt": {"type": "string"},
+        "kind": {"type": "string"},
+        "expire": {"type": "string"},
+        "portal_url": {"type": "string"},
+        "status": {"type": "string"},
+        "percent": {"type": ["number", "integer", "null"]},
+        "error": {"type": "string"},
+        "warning": {"type": "string"},
+        "outputs": {"type": "array", "items": _JOB_OUTPUT},
+    },
+    "required": [
+        "id",
+        "status",
+        "percent",
+        "error",
+        "outputs",
+    ],
+    "additionalProperties": False,
+}
+
+# Shared by ``list_jobs`` (widget) and ``refresh_jobs`` (silent poll).
+_JOBS_CARD = {
+    "type": "object",
+    "properties": {
+        "jobs": {"type": "array", "items": _JOB_ROW},
+        "job_count": {"type": "integer"},
+        "error_count": {"type": "integer"},
+        "client_note": {"type": ["string", "null"]},
+        "next": {"type": ["string", "null"]},
+    },
+    "required": ["jobs", "job_count", "error_count"],
+    "additionalProperties": False,
+}
+
 TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
-    "transcode_video": {
-        "type": "object",
-        "properties": {
-            "task_token": {"type": "string"},
-            "status_url": {"type": ["string", "null"]},
-            "upload_url": {"type": ["string", "null"]},
-        },
-        "required": ["task_token"],
-        "additionalProperties": False,
-    },
-    "start_encode2_raw": {
-        "type": "object",
-        "properties": {
-            "task_token": {"type": "string"},
-            "status_url": {"type": ["string", "null"]},
-            "upload_url": {"type": ["string", "null"]},
-        },
-        "required": ["task_token"],
-        "additionalProperties": False,
-    },
+    "transcode_video": {"type": "object", "oneOf": [_SUBMIT_SUCCESS, _AGENT_ERROR]},
+    "start_encode2_raw": {"type": "object", "oneOf": [_SUBMIT_SUCCESS, _AGENT_ERROR]},
     "get_job_status": _STATUS_OBJECT,
     "get_job_status_detailed": _STATUS_OBJECT,
-    "wait_for_job": _STATUS_OBJECT,
+    "wait_for_job": {
+        "type": "object",
+        "properties": {
+            "deprecated": {"type": "boolean"},
+            "task_token": {"type": "string"},
+            "use": {"type": "string"},
+            "instructions": {"type": "string"},
+        },
+        "required": ["deprecated", "task_token", "use", "instructions"],
+        "additionalProperties": False,
+    },
+    "list_jobs": _JOBS_CARD,
+    "refresh_jobs": _JOBS_CARD,
+    "open_player": {
+        "type": "object",
+        "properties": {
+            "source_url": {"type": "string"},
+            "poster_url": {"type": ["string", "null"]},
+            "source_type": {"type": ["string", "null"]},
+            "title": {"type": ["string", "null"]},
+            "license_key": {"type": ["string", "null"]},
+            "client_note": {"type": ["string", "null"]},
+            "prefer_nested_embed": {"type": "boolean"},
+        },
+        "required": ["source_url", "prefer_nested_embed"],
+        "additionalProperties": False,
+    },
     "search_qencode_docs": {
         "type": "object",
         "properties": {
@@ -121,6 +202,25 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    # QCD-4560: fetch_job_result inlines a result file. ``result_content`` is the
+    # raw text (wrapped as untrusted by sanitize); ``result_json`` is the parsed
+    # body, present only for a complete, valid-JSON file — its type is left open
+    # ({} = any JSON) because result files are objects (VI / ai_detection /
+    # metadata) or, rarely, arrays.
+    "fetch_job_result": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string"},
+            "content_type": {"type": "string"},
+            "size_bytes": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+            "result_content": {"type": "string"},
+            "result_json": {},
+            "error": {"type": "string"},
+        },
+        "required": ["url", "content_type", "size_bytes", "truncated", "result_content"],
+        "additionalProperties": False,
+    },
     # Media Storage tools (QCD-4422). Shapes mirror the derive-storage-access
     # endpoint contract §4; the RS re-projects the portal body into these.
     "list_buckets": {
@@ -140,6 +240,7 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
                     "additionalProperties": False,
                 },
             },
+            "error": {"type": "string"},
         },
         "required": ["buckets"],
         "additionalProperties": False,
@@ -150,6 +251,7 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "bucket": {"type": "string"},
             "region": {"type": "string"},
             "status": {"type": "string"},
+            "error": {"type": "string"},
         },
         "required": ["bucket", "region", "status"],
         "additionalProperties": False,
@@ -172,6 +274,7 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             },
             "is_truncated": {"type": "boolean"},
             "next_token": {"type": "string"},
+            "error": {"type": "string"},
         },
         "required": ["objects", "is_truncated"],
         "additionalProperties": False,
@@ -182,6 +285,7 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "url": {"type": "string"},
             "method": {"type": "string"},
             "expires_at": {"type": ["string", "null"]},
+            "error": {"type": "string"},
         },
         "required": ["url", "method"],
         "additionalProperties": False,
@@ -193,6 +297,8 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "key": {"type": "string"},
             "size_bytes": {"type": "integer"},
             "status": {"type": "string"},
+            "error": {"type": "string"},
+            "location": {"type": "string"},
         },
         "required": ["bucket", "key", "size_bytes", "status"],
         "additionalProperties": False,

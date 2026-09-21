@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qencode://contract/tool_fetch_job_result",
+  "$comment": "Mirrors TOOL_OUTPUT_SCHEMAS['fetch_job_result']. Closed on purpose: unlike /v1/status this payload is fully RS-generated, so a new key is a deliberate surface change and should fail here. 'result_json' is untyped (a VI verdict is an object, a VMAF report may be an array) and absent for non-JSON or truncated bodies; 'result_content' always carries the raw text wrapped as untrusted data.",
+  "type": "object",
+  "required": ["url", "content_type", "size_bytes", "truncated", "result_content"],
+  "properties": {
+    "url": { "type": "string", "pattern": "^https://" },
+    "content_type": { "type": "string" },
+    "size_bytes": { "type": "integer", "minimum": 0 },
+    "truncated": { "type": "boolean" },
+    "result_content": { "type": "string" },
+    "result_json": {}
+  },
+  "additionalProperties": false
+}

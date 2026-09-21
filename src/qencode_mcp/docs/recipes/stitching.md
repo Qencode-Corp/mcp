@@ -11,14 +11,14 @@ based_on: content/tutorials/transcoding/stitch-videos-together.md
 
 Replace the top-level `source` with a `stitch` array of input URLs (or input objects with `url` + optional `start_time` + `duration`). Qencode concatenates them in order and produces the requested outputs.
 
-> ⚠️ **Encoder version exception:** the public docs state stitching is currently only supported under **`encoder_version: 1`**. This overrides our usual default (`encoder_version: 2` — see `qencode://docs/best-practices` §1). Set `encoder_version: 1` explicitly on stitch jobs until support is added to v2.
+Set `"encoder_version": 2` like any other job. There is no stitch-specific encoder restriction (the older "v1 only" caveat was removed from the public tutorial). `start_encode2_raw` does not auto-inject `encoder_version`; if omitted, the API still defaults to `1`.
 
 ## Basic stitch — three full videos
 
 ```json
 {
   "query": {
-    "encoder_version": 1,
+    "encoder_version": 2,
     "stitch": [
       "https://example.com/intro.mp4",
       "https://example.com/main.mp4",
@@ -50,7 +50,7 @@ Note: omit `source` when using `stitch` — they're mutually exclusive top-level
 ```json
 {
   "query": {
-    "encoder_version": 1,
+    "encoder_version": 2,
     "stitch": [
       "https://example.com/clip_a.mp4",
       {
@@ -90,7 +90,7 @@ Note: omit `source` when using `stitch` — they're mutually exclusive top-level
 ```json
 {
   "query": {
-    "encoder_version": 1,
+    "encoder_version": 2,
     "stitch": [
       "https://example.com/intro.mp4",
       "https://example.com/main.mp4"
@@ -120,7 +120,7 @@ The tutorial recommends explicitly specifying these on every stitch job. Reason:
 - If `bitrate` isn't set, the output bitrate is derived per-input, leading to inconsistent perceived quality across clip boundaries.
 - For HLS/DASH, keyframe alignment depends on a stable `keyframe` setting; otherwise segments won't cut cleanly at clip boundaries.
 
-> Note: stitching with `encoder_version: 1` doesn't support per-title encoding (`optimize_bitrate`), so we use explicit `bitrate` rather than `quality` + per-title. This is one of the few cases where CBR-style `bitrate` is the right choice. See `qencode://docs/best-practices` §4.
+> Note: `optimize_bitrate` is available with `encoder_version: 2`. Explicit `bitrate` (or CRF) remains the safer default when inputs have mixed framerates or resolutions — that is what the tutorial asks for. Do not combine `optimize_bitrate: 1` with `bitrate` / `quality`. See `qencode://docs/best-practices` §4.
 
 ## Input video compatibility — what to harmonize
 
@@ -134,8 +134,7 @@ If you can't preprocess, set `resize_mode: "crop"`, `framerate: "30"` (or whatev
 
 ## Customization notes
 
-- **Encoder v2 isn't supported for stitch yet** — keep an eye on the docs; this may change.
-- **Per-title encoding (`optimize_bitrate`)** doesn't work under v1 — use `bitrate` for stitch jobs.
+- **Per-title encoding (`optimize_bitrate`)** is available on v2; explicit `bitrate` is still recommended when inputs have mixed framerates or resolutions.
 - **No destination**: outputs land in 24-hour temp storage. Warn the user.
 - **Same audio language across inputs** is recommended; multi-language stitching produces unpredictable audio mapping.
 - For trimming a single video without concatenation, use `start_time` + `duration` on a single `format[]` entry with a normal `source` (no `stitch` needed) — see `qencode://recipe/mp4_ladder` for that pattern.
@@ -143,15 +142,15 @@ If you can't preprocess, set `resize_mode: "crop"`, `framerate: "30"` (or whatev
 ## Schema pointers
 
 - `start_encode2.query.stitch` — replaces `source`; array of URL strings or `{url, start_time?, duration?}` objects
-- `start_encode2.query.encoder_version` — must be `1` for stitch jobs (currently)
+- `start_encode2.query.encoder_version` — set `2` (no stitch-specific restriction; the API still defaults to `1` if omitted)
 - `start_encode2.query.format[].framerate` / `.keyframe` / `.bitrate` — recommend explicit values for predictability
 
-See also: `qencode://recipe/mp4_ladder` (single-source MP4 ladder), `qencode://recipe/hls_abr` (single-source HLS), `qencode://docs/best-practices` (§1 — stitching is the exception to "encoder_version: 2 always").
+See also: `qencode://recipe/mp4_ladder` (single-source MP4 ladder), `qencode://recipe/hls_abr` (single-source HLS), `qencode://docs/best-practices` (§1 — `encoder_version: 2` is the default for stitch jobs too).
 
 ## Gotchas
 
 - **Don't set both `source` and `stitch`** — they're mutually exclusive top-level fields.
-- **Hard requirement: `encoder_version: 1`** for stitch jobs as of the current docs. Trying to use v2 will fail or silently produce wrong output.
+- **Always set `encoder_version: 2` explicitly** — `start_encode2_raw` does not inject it, and the API default is still `1`.
 - **Audio glitches at clip boundaries** are common when inputs have different sample rates; pre-normalize or accept brief glitches.
 - **Total duration** is the sum of all input durations (minus any clipped portions). Long stitch jobs run long and bill accordingly.
 - **Source URLs all need to be reachable** by Qencode. A single 404 fails the whole stitch.

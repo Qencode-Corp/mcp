@@ -66,17 +66,25 @@ def ideal_trace_from_case(case: Any) -> EvalTrace:
     calls: list[ToolCallRecord] = []
     seen: set[str] = set()
 
+    # Expected arguments are collected first so a tool named in BOTH
+    # ``tool_sequence`` and ``tool_calls`` still materialises WITH its args —
+    # otherwise the sequence entry would win with ``{}`` and the case could
+    # never dry-run green despite being perfectly well formed.
+    expected_args: dict[str, dict[str, Any]] = {}
+    for exp in case.expected_tool_calls:
+        args = dict(exp.args_must_include)
+        if exp.outputs_must_include:
+            args["outputs"] = [dict(exp.outputs_must_include)]
+        expected_args[exp.name] = args
+
     for name in case.tool_sequence:
         if name not in seen:
-            calls.append(ToolCallRecord(name=name, arguments={}))
+            calls.append(ToolCallRecord(name=name, arguments=expected_args.get(name, {})))
             seen.add(name)
 
     for exp in case.expected_tool_calls:
         if exp.name not in seen:
-            args = dict(exp.args_must_include)
-            if exp.outputs_must_include:
-                args["outputs"] = [dict(exp.outputs_must_include)]
-            calls.append(ToolCallRecord(name=exp.name, arguments=args))
+            calls.append(ToolCallRecord(name=exp.name, arguments=expected_args[exp.name]))
             seen.add(exp.name)
 
     for name in case.must_call_one_of:

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `qencode-mcp` is the Resource Server (RS) half of the Qencode MCP integration. It exposes the [Qencode Transcoding API](https://docs.qencode.com/api-reference/transcoding) as MCP tools, resources, and prompts over **streamable HTTP**, secured by OAuth 2.1 (the AS lives elsewhere, on `auth.qencode.com` / `auth-qa.qencode.com`). There is no stdio / static-`QENCODE_API_KEY` mode — the server only runs OAuth-protected over HTTP.
 
-The connector is deployed in both environments: production `https://mcp.qencode.com/mcp` (Authorization Server `https://auth.qencode.com`) and QA `https://mcp-qa.qencode.com/mcp` (`https://auth-qa.qencode.com`). See `docs/oauth-spec.md` for the full AS↔RS contract (built by the portal team, consumed here), `docs/testing.md` for the test-layer overview, and `docs/local-development.md` for running the RS locally.
+The connector is deployed in both environments: production `https://mcp.qencode.com/mcp` (Authorization Server `https://auth.qencode.com`) and QA `https://mcp-qa.qencode.com/mcp` (`https://auth-qa.qencode.com`). See `docs/oauth-spec.md` for the full AS↔RS contract (built by the portal team, consumed here), `docs/testing.md` for the test-layer overview, `docs/local-development.md` for running the RS locally, and `docs/mcp-widgets.md` for how the player and jobs cards behave across ChatGPT / Claude / Cursor / Grok (CSP, HLS routing, sizing, scrollbars).
 
 ## Common commands
 
@@ -51,10 +51,22 @@ All listed vars are required at startup (see `src/qencode_mcp/config.py`); the p
 | `MCP_RESOURCE_URL` | Public URL of this RS (e.g. `https://mcp-qa.qencode.com`). Used as JWT `aud` and the resource indicator. |
 | `PORTAL_DERIVE_URL` | Portal-internal endpoint (`/internal/mcp/derive-session-token`) that exchanges a verified user for a short-lived Qencode session token. |
 | `PORTAL_STORAGE_DERIVE_URL` | Optional. Portal-internal Media Storage endpoint (`/internal/mcp/derive-storage-access`). Defaults to `PORTAL_DERIVE_URL` with the path component swapped, so existing deployments need not set it. |
+| `PORTAL_DERIVE_TIMEOUT` *(optional)* | HTTP timeout (seconds) for portal derive POSTs (session + storage). Default `30` so the RS outlasts the portal handler's ~20.5 s worst case. |
 | `MCP_RS_PRIVATE_KEY_PEM` *or* `MCP_RS_PRIVATE_KEY_PEM_FILE` | ES256 private key the RS uses to sign per-request JWTs to the portal. Public key is published at `/.well-known/jwks.json`. |
 | `AS_JWKS_URL` | Defaults to `{AS_ISSUER}/.well-known/jwks.json`. |
 | `QENCODE_API_BASE` | Defaults to `https://api.qencode.com`. |
 | `MCP_INSTANCE_ID`, `HTTP_HOST`, `HTTP_PORT` | Operational; defaults `mcp-default` / `0.0.0.0` / `8080`. |
+| `GLAMA_MAINTAINER_EMAIL` *(optional)* | Glama claim email at `/.well-known/glama.json`. Unset → that endpoint returns 404. Alias: `GLAMA_MAINTAINER_EMAILS` (comma-separated). |
+
+## Player widget cache keys (ChatGPT)
+
+ChatGPT caches MCP tool lists and widget HTML hard. The cache key is `WIDGET_VERSION` in `widgets.py` — a hand-bumped literal. After any player/`open_player`/CSP/embed change:
+
+1. Bump `WIDGET_VERSION` in the same change. Nothing busts the cache on its own.
+2. Deploy, then in ChatGPT: connector **Refresh**, then a **new chat**.
+3. Test HLS and MP4 in **both** ChatGPT and Claude — their sandboxes enforce opposite constraints (ChatGPT blocks `blob:` and needs the nested embed; Claude blocks `frame-src` and needs in-widget playback), so a fix for one has repeatedly broken the other.
+
+See `.cursor/rules/player-widget-cache.mdc` (bump checklist) and `docs/mcp-widgets.md` (host matrix, CSP, Grok proxy). Do not append every past id to `PLAYER_WIDGET_LEGACY_URIS` — a URI template serves prior versioned URIs.
 
 ## Architecture
 
@@ -63,7 +75,7 @@ All listed vars are required at startup (see `src/qencode_mcp/config.py`); the p
 A tool call traverses two trust boundaries, neither of which uses a static API key:
 
 1. **Client → RS.** The MCP client presents a Bearer access token issued by the Qencode AS. `auth.QencodeTokenVerifier` (`src/qencode_mcp/auth.py`) pulls JWKS from the AS, caches it for 5 min, and validates RS256 signature + `iss` + `aud` + `exp`. The verified token is exposed via `mcp.server.auth.middleware.auth_context.get_access_token()` and carries custom claims (`sub`, `qencode.project_id`, `qencode.account_id`).
-2. **RS → portal → Qencode API.** For every tool call, `bridge.derive_session_token(user_sub, project_id)` mints a *fresh, single-use* ES256 JWT (60 s TTL, `aud = PORTAL_DERIVE_URL`, `purpose=derive_session_token`) and POSTs to the portal's internal endpoint. The portal returns a short-lived Qencode `session_token` which the bridge caches in-process keyed by `(user_sub, project_id)` until 60 s before its expiry. `wait_for_job` deliberately re-derives each poll so long waits survive expiry.
+2. **RS → portal → Qencode API.** For every tool call, `bridge.derive_session_token(user_sub, project_id)` mints a *fresh, single-use* ES256 JWT (60 s TTL, `aud = PORTAL_DERIVE_URL`, `purpose=derive_session_token`) and POSTs to the portal's internal endpoint. The portal returns a short-lived Qencode `session_token` which the bridge caches in-process keyed by `(user_sub, project_id)` until 60 s before its expiry.
 
 The `QencodeClient` (`client.py`) is stateless — it takes the session token per call. It never holds a Qencode API key; keys live in the portal and are never seen by this process.
 
@@ -71,12 +83,12 @@ The `QencodeClient` (`client.py`) is stateless — it takes the session token pe
 
 ### MCP surface — three layers
 
-`src/qencode_mcp/server/` is a package (split for size): `app.py` builds the `FastMCP` instance and registers resources, `tools.py` holds the tools, `prompts.py` the prompts, `instructions.py` the `SERVER_INSTRUCTIONS` text. The package `__init__.py` preserves the old import contract (`from qencode_mcp.server import mcp, run, transcode_video, …`).
+`src/qencode_mcp/server/` is a package (split for size): `app.py` builds the `MCPServer` instance and registers resources, `tools.py` holds the tools, `prompts.py` the prompts, `instructions.py` the `SERVER_INSTRUCTIONS` text. The package `__init__.py` preserves the old import contract (`from qencode_mcp.server import mcp, run, transcode_video, …`).
 
-- **Tools** (`@mcp.tool`, in `server/tools.py`): transcoding — `transcode_video`, `start_encode2_raw`, `get_job_status`, `get_job_status_detailed`, `wait_for_job`, `search_qencode_docs`, `fetch_qencode_doc` (each enforces scopes `transcoding:read` / `transcoding:write` via `_require_scope`); Media Storage (QCD-4422) — `list_buckets`, `create_bucket`, `list_objects`, `get_download_url`, `download_url_to_bucket`. **The storage tools deliberately do NOT call `_require_scope`** — per the portal decision they ride on the existing MCP grant (no `storage:*` OAuth scope, to avoid forcing re-consent). They still call `_user_context()`.
+- **Tools** (`@mcp.tool`, in `server/tools.py`): transcoding — `transcode_video`, `start_encode2_raw`, `get_job_status`, `get_job_status_detailed`, `wait_for_job` (deprecated tombstone; use `list_jobs`), `list_jobs`, `fetch_job_result`, `search_qencode_docs`, `fetch_qencode_doc` (each enforces scopes `transcoding:read` / `transcoding:write` via `_require_scope`); widgets — `open_player`, `refresh_jobs` (the jobs card's silent poll); Media Storage (QCD-4422) — `list_buckets`, `create_bucket`, `list_objects`, `get_download_url`, `download_url_to_bucket`. **The storage tools deliberately do NOT call `_require_scope`** — per the portal decision they ride on the existing MCP grant (no `storage:*` OAuth scope, to avoid forcing re-consent). They still call `_user_context()`.
   - **MANDATORY for every tool (S1 — hard gate for Claude Connectors + ChatGPT Apps):** register it with `annotations=_annot("<Human Readable Title>", <hint_set>)`. The `title` is required by directory review (a tool without one is rejected) and is distinct from the snake_case `name`. Pick the hint set by behavior: `_WRITE_OPEN` (creates/modifies remote state), `_READ_OPEN` (read-only network call, safe to retry), or `_READ_LOCAL` (read-only, no external calls). Never pass a bare/underscore-prefixed dict — always the `ToolAnnotations` from `_annot(...)`. When you add a tool, also add its name + the four hint keys to `tests/protocol/annotations.expected.json`, or the discovery test fails. This applies even when the request doesn't mention it — a new tool without a `title` + hints is incomplete.
 - **Resources** (`qencode://...`): registered programmatically by `_register_resources()` in `server/app.py`, which walks `docs.RESOURCES` and binds each `DocEntry` into a `FunctionResource` with a default-arg lambda — the late-binding gotcha is real, don't refactor it into a comprehension without the default-arg.
-- **Prompts** (`@mcp.prompt`, in `server/prompts.py`): 21 slash-commandable recipe templates (`encode_hls_abr`, `encode_mp4_ladder`, `extract_audio`, `generate_thumbnails`, `transcribe`, `encode_dash_abr`, `encode_av1`, the DRM variants, …). Each emits a `UserMessage` that tells the agent to read the canonical recipe resource then submit via `start_encode2_raw`.
+- **Prompts** (`@mcp.prompt`, in `server/prompts.py`): 40 slash-commandable recipe templates (`encode_hls_abr`, `encode_mp4_ladder`, `extract_audio`, `generate_thumbnails`, `transcribe`, `encode_dash_abr`, `encode_av1`, the DRM variants, …). Each emits a `UserMessage` that tells the agent to read the canonical recipe resource then submit via `start_encode2_raw`.
 
 ### Knowledge base (`src/qencode_mcp/docs/`)
 
@@ -97,8 +109,9 @@ The big triple-quoted `SERVER_INSTRUCTIONS` constant in `src/qencode_mcp/server/
 - **`client.start_encode2` auto-wraps the inner query in `{"query": {...}}`.** The raw Qencode API requires this outer wrapper and returns error 19 without it. Both `transcode_video` (passes a bare `{"source", "format"}`) and `start_encode2_raw` (passes whatever the caller built) flow through the same wrap-once-if-needed check — don't move the wrapping into the tool layer.
 - **`/v1/status` is queried with `task_tokens` (plural) and returns a `{statuses: {token: ...}}` map** — `client.status` unwraps the single entry transparently. Don't "fix" the singular vs. plural mismatch.
 - **The HTTP client retries `RemoteProtocolError` / `ReadError` / `ConnectError` once with a 500 ms delay.** This is intentional — the Qencode API occasionally drops connections during long status polls.
-- **`wait_for_job` must not run in parallel with other tool calls in the same batch** (documented in `SERVER_INSTRUCTIONS` — known transport bug on the client side). The instruction is for the *agent*, not a code constraint to be enforced server-side.
 - **`TransportSecuritySettings.allowed_hosts`** is derived from `MCP_RESOURCE_URL`. If you change deployment hostnames, the streamable-HTTP transport will reject requests with `Bad Request` until this matches.
+- **The transport runs `stateless_http=True` + `json_response=True` via `streamable_http_kwargs()` / `run()`. Do not revert it to MCPServer's stateful default, and do not wrap `streamable_http_app` without forwarding `*args, **kwargs` — that silently drops the flags.** A stateful `mcp-session-id` lives in one process's RAM, so every deploy 404s live clients, and Claude Desktop's Connectors page does not echo the id at all. Runtime deps are exact pins in `pyproject.toml` (`mcp==2.2.0` and its tree) so a fresh `pip install -e .` matches QA / stage / prod. That SDK accepts protocol revision `2026-07-28`. On that revision `clientInfo` can ride in `_meta` per request; host gates still keep the User-Agent fallback (`_client_identity` in `server/tools.py`).
+- **Jenkins copies code and restarts; it does not recreate `.venv`.** After this pin, deploy the code first, then recreate the venv (`pip install -e .`) so `pip show mcp` is 2.2.0. Upgrading the venv before this code is on the host crashes (`ModuleNotFoundError: mcp.server.fastmcp`); deploying this code onto the old 1.28 venv crashes the other way. `.env` / nginx / systemd stay unchanged.
 - **`run()` swallows `QencodeAPIError` into `SystemExit`** so server startup failures surface as a clean exit code rather than a traceback. Don't catch this exception in handlers — let it bubble.
 
 ## Repo conventions
@@ -106,4 +119,4 @@ The big triple-quoted `SERVER_INSTRUCTIONS` constant in `src/qencode_mcp/server/
 - Python 3.10+, ruff (line length 100, rules `E,F,I,UP,B,SIM`).
 - Package layout: source under `src/qencode_mcp/`, distributed as a wheel via hatchling. Console script `qencode-mcp` → `qencode_mcp.__main__:main`.
 - `from __future__ import annotations` is the norm; favor `dict[str, Any]` over `Dict[str, Any]`.
-- The `mcp` SDK exposes types we depend on (`FastMCP`, `TokenVerifier`, `AccessToken`, `FunctionResource`, `Message`/`UserMessage`); pin to `mcp>=1.0.0`.
+- The `mcp` SDK exposes types we depend on (`MCPServer`, `TokenVerifier`, `AccessToken`, `FunctionResource`, `Message`/`UserMessage`); pin to `mcp==2.2.0` (full runtime tree is exact-pinned in `pyproject.toml`).

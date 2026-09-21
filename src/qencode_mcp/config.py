@@ -1,4 +1,8 @@
 import os
+import urllib.parse
+
+# Shared Qencode Player site-key used when the portal mints no per-user one.
+DEFAULT_PLAYER_LICENSE_KEY = "194e11b2-74c1-4949-bf6f-8e53e63ba1ad"
 
 
 def _required(name: str) -> str:
@@ -16,6 +20,53 @@ def _load_rs_private_key_pem() -> str:
     return _required("MCP_RS_PRIVATE_KEY_PEM")
 
 
+def _env_bool(name: str, *, default: bool) -> bool:
+    """Parse a truthy/falsy env var. Unset/empty → ``default``."""
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _derive_environment(resource_url: str) -> str:
+    """Best-effort qa/prod/dev/stage tag when ``ENVIRONMENT`` is not set explicitly.
+
+    Deliberately a *fallback* only — the authoritative source is the explicit
+    ``ENVIRONMENT`` var (see QCD-4520): sniffing a hostname is fragile once
+    domains are renamed. Used so a deploy that forgets the var still lands
+    rows under a plausible tag rather than blank. The ClickHouse write target
+    is separate (DSN path → ``mcp_<env>``); this value is only the row tag.
+    """
+    host = (urllib.parse.urlparse(resource_url).hostname or "").lower()
+    if not host or host in ("localhost", "127.0.0.1"):
+        return "dev"
+    if "stage" in host:  # mcp-stage, staging, …
+        return "stage"
+    if "qa" in host or "test" in host:
+        return "qa"
+    return "prod"
+
+
 class Config:
     def __init__(self) -> None:
         self.AS_ISSUER = _required("AS_ISSUER")
@@ -30,6 +81,13 @@ class Config:
         self.PORTAL_STORAGE_DERIVE_URL = os.environ.get("PORTAL_STORAGE_DERIVE_URL") or (
             self.PORTAL_DERIVE_URL.replace("derive-session-token", "derive-storage-access")
         )
+        # HTTP timeout for portal derive POSTs (session + storage). Must outlast
+        # the portal handler's worst case (~10 s /v1/access_token exchange +
+        # ~10 s player DB lookup). A 10 s client timeout aborted before the
+        # portal answered, so we never saw the error it was about to return.
+        # Default 30 s; non-positive values fall back to the default.
+        _portal_timeout = _env_float("PORTAL_DERIVE_TIMEOUT", 30.0)
+        self.PORTAL_DERIVE_TIMEOUT = _portal_timeout if _portal_timeout > 0 else 30.0
         self.QENCODE_API_BASE = os.environ.get("QENCODE_API_BASE", "https://api.qencode.com")
         self.RS_PRIVATE_KEY_PEM = _load_rs_private_key_pem()
         self.MCP_INSTANCE_ID = os.environ.get("MCP_INSTANCE_ID", "mcp-default")
@@ -39,6 +97,82 @@ class Config:
         # plain text at /.well-known/openai-apps-challenge so OpenAI can verify
         # domain ownership during app submission. Unset → endpoint returns 404.
         self.OPENAI_APPS_CHALLENGE_TOKEN = os.environ.get("OPENAI_APPS_CHALLENGE_TOKEN")
+        # Glama connector ownership claim → /.well-known/glama.json.
+        # Set GLAMA_MAINTAINER_EMAIL (or GLAMA_MAINTAINER_EMAILS, comma-
+        # separated) to serve the claim. Unset → the endpoint returns 404.
+        _glama_emails_raw = (
+            os.environ.get("GLAMA_MAINTAINER_EMAIL")
+            or os.environ.get("GLAMA_MAINTAINER_EMAILS")
+            or ""
+        )
+        self.GLAMA_MAINTAINER_EMAILS: list[str] = [
+            e.strip() for e in _glama_emails_raw.split(",") if e.strip()
+        ]
+        # Fallback Qencode Player license key for the inline widget, used when
+        # the portal derive response carries no per-user `player_license_key`
+        # (older portal, or an account with no dedicated MCP player). This is a
+        # PUBLIC client-side site-key, NOT a credential — it grants no API,
+        # account, or storage access. Without it the widget cannot initialize at
+        # all for such users, so it ships with a default; override per
+        # deployment if the shared key is rotated.
+        self.QENCODE_PLAYER_LICENSE_KEY = os.environ.get(
+            "QENCODE_PLAYER_LICENSE_KEY", DEFAULT_PLAYER_LICENSE_KEY
+        )
+        # Player environment passed to qPlayer ("qa" | "prod"). Defaults to prod.
+        self.QENCODE_PLAYER_ENV = os.environ.get("QENCODE_PLAYER_ENV", "prod")
+
+        # ---------------------------------------------------------------
+        # Usage analytics (QCD-4520). ALL vars here are OPTIONAL and default
+        # to OFF: this module must never make the process exit on startup
+        # (unlike the _required(...) vars above) so local/offline/NO_NETWORK
+        # runs and existing deploys are unaffected. When CLICKHOUSE_DSN is
+        # unset, tracking is a no-op end to end.
+        # ---------------------------------------------------------------
+        # ClickHouse HTTP endpoint, e.g.
+        # "https://user:pass@clickhouse.example.com:8443/mcp_qa".
+        # The path selects the per-environment database. We POST inserts
+        # over HTTP via httpx.
+        self.CLICKHOUSE_DSN = os.environ.get("CLICKHOUSE_DSN")
+        # Auto-on when a DSN is present; an explicit USAGE_TRACKING_ENABLED
+        # still wins (e.g. to force-off in an env that happens to have a DSN).
+        self.USAGE_TRACKING_ENABLED = _env_bool(
+            "USAGE_TRACKING_ENABLED", default=bool(self.CLICKHOUSE_DSN)
+        )
+        # qa / prod / dev / stage tag stamped on every row. Explicit var is
+        # authoritative; fall back to a hostname heuristic only if unset.
+        self.ENVIRONMENT = os.environ.get("ENVIRONMENT") or _derive_environment(self.RESOURCE_URL)
+        # Salt for the one-way hash of the token `sub` (sensitive; see QCD-4481).
+        # Without it we store no user-level identifier (hashing is skipped).
+        self.USER_SUB_HASH_SALT = os.environ.get("USER_SUB_HASH_SALT")
+        # Target table within the DSN database. Prefer the unqualified name —
+        # the DB comes from the DSN path. Fully-qualified ``db.table`` still
+        # works if an operator overrides it.
+        self.CLICKHOUSE_TABLE = os.environ.get("CLICKHOUSE_TABLE", "tool_usage")
+        # Background-writer batching + backpressure knobs.
+        self.USAGE_BATCH_SIZE = _env_int("USAGE_BATCH_SIZE", 100)
+        self.USAGE_FLUSH_INTERVAL = _env_float("USAGE_FLUSH_INTERVAL", 5.0)
+        self.USAGE_QUEUE_MAX = _env_int("USAGE_QUEUE_MAX", 10_000)
+        self.CLICKHOUSE_TIMEOUT = _env_float("CLICKHOUSE_TIMEOUT", 5.0)
+        # Send the `async_insert` / `wait_for_async_insert` settings on inserts.
+        # Supported on ClickHouse 26.x. Set false only if
+        # pointing at a pre-21.11 server, where these settings are unknown.
+        self.CLICKHOUSE_ASYNC_INSERT = _env_bool("CLICKHOUSE_ASYNC_INSERT", default=True)
+        # TLS verification for an https:// DSN. Default on (verify the chain).
+        # Set false only for a self-signed cert on a trusted internal host, or
+        # point CLICKHOUSE_CA_CERT at a CA bundle to verify against a private CA.
+        # Ignored for an http:// DSN. CA-cert path (when set) wins over the bool.
+        self.CLICKHOUSE_TLS_VERIFY = _env_bool("CLICKHOUSE_TLS_VERIFY", default=True)
+        self.CLICKHOUSE_CA_CERT = os.environ.get("CLICKHOUSE_CA_CERT") or None
+
+    @property
+    def usage_tracking_active(self) -> bool:
+        """True only when tracking is enabled AND a sink target is configured.
+
+        The single switch the instrumentation and emitter consult. Keeping the
+        DSN check here means every downstream component degrades to a no-op
+        together — no partial state where the queue fills but nothing drains.
+        """
+        return bool(self.USAGE_TRACKING_ENABLED and self.CLICKHOUSE_DSN)
 
 
 config = Config()

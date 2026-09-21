@@ -1,4 +1,4 @@
-"""MCP facade: FastMCP application, tools and prompts.
+"""MCP facade: MCPServer application, tools and prompts.
 
 The external contract of the `qencode_mcp.server` package is preserved 1:1 —
 imports of `mcp`, `run`, and tool names work the same as before the split.
@@ -13,12 +13,15 @@ from .app import mcp, run
 from .tools import (  # noqa: E402
     create_bucket,
     download_url_to_bucket,
+    fetch_job_result,
     fetch_qencode_doc,
     get_download_url,
     get_job_status,
     get_job_status_detailed,
     list_buckets,
+    list_jobs,
     list_objects,
+    refresh_jobs,
     search_qencode_docs,
     start_encode2_raw,
     transcode_video,
@@ -35,6 +38,9 @@ __all__ = [
     "wait_for_job",
     "search_qencode_docs",
     "fetch_qencode_doc",
+    "fetch_job_result",
+    "list_jobs",
+    "refresh_jobs",
     "list_buckets",
     "create_bucket",
     "list_objects",

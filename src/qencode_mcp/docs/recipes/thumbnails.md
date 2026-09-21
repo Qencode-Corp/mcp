@@ -39,7 +39,9 @@ Thumbnail sizing uses `resolution` (smaller side) so the recipe works for landsc
 }
 ```
 
-`time` is a fraction of total duration (0.0–1.0). For an exact second, use `start_time` (in seconds); for a specific frame, use `frame_number`.
+`time` is a **fraction of total duration (0.0–1.0)** — the only clock-style grab the API accepts. Examples: `0` first frame, `0.5` midpoint, `1` last frame. To hit an exact second, convert `time = seconds / source_duration` (51 s of a 60 s clip → `0.85`). If duration is unknown, run a `metadata` job first. For an exact frame index use `frame_number` (it wins if both are set).
+
+Do **not** use `start_time` as the grab. That field trims a clip (with `duration`) and the API still requires `time` or `frame_number` — a payload like `{"output": "thumbnail", "start_time": 51}` fails with *Either 'time' or 'frame_number' field must be specified*.
 
 ## Periodic thumbnails every 10 seconds
 
@@ -123,7 +125,7 @@ For AWS S3, Cloudflare R2, Backblaze B2, Azure Blob, FTP/SFTP, or fan-out, see *
 
 Read in `qencode://schema/digest`:
 - `start_encode2.query.format[].output` — `thumbnail` (single) vs `thumbnails` (multi)
-- `start_encode2.query.format[].time` / `start_time` / `frame_number` — when to grab
+- `start_encode2.query.format[].time` / `frame_number` — when to grab (`time` is 0–1; `start_time` is trim, not a grab)
 - `start_encode2.query.format[].interval` — period in seconds for `thumbnails`
 - `start_encode2.query.format[].sprite` / `columns` — sprite sheet layout
 - `start_encode2.query.format[].image_format` — `jpg`, `png`, `webp`
@@ -133,5 +135,5 @@ See also: `qencode://docs/best-practices` (§1, §2, §6) and `qencode://docs/st
 ## Gotchas
 
 - `output: "thumbnail"` (singular) emits one image. `output: "thumbnails"` (plural) emits a series.
-- `time` is a 0–1 fraction; `start_time` is in seconds. Don't mix them unintentionally.
+- `time` is a 0–1 fraction of duration, not seconds. `start_time` does **not** pick the frame — convert seconds to `time` or use `frame_number`.
 - `resolution` preserves aspect ratio. Setting both `width` and `height` may stretch unless `resize_mode: "crop"` is also set.
