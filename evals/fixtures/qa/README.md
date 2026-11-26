@@ -4,17 +4,9 @@ Golden JSON from live QA for calibrating `FakeQencode`. **Generated** by capture
 
 ## Capture
 
-```bash
-python scripts/integration.py qa doctor
-python scripts/integration.py qa capture
-```
-
-Optional extras:
-
-```bash
-python scripts/capture_qa_fixtures.py --capture-tool-submit --capture-start-encode2-raw
-python scripts/capture_qa_fixtures.py --capture-api-errors
-```
+The capture script (`scripts/capture_qa_fixtures.py`) was removed and is no longer
+wired into `scripts/integration.py`. Fixtures present locally still work; refresh them by hand
+from a QA run (redact tokens / signed URLs) — the JSON files are gitignored.
 
 ## Layout (after capture)
 

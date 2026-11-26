@@ -190,7 +190,7 @@ See also: `qencode://docs/best-practices` (§1, §2, §6) and `qencode://docs/st
 
 ## Gotchas
 
-- `source` accepts a PNG/JPEG image URL **or** an HTML page URL for animated overlays.
+- `source` accepts a PNG/JPEG image URL **or** an HTML page URL for animated overlays. For a Media Storage asset copy `cdn_url` (public) or `destination_url` (private) — same rule as the video `source`.
 - `x` / `y` are **required** when `position` is not specified. Use `position` as an alternative for named anchor placement.
 - For corner placement use **negative `x` / `y`** (right / bottom anchored), not a
   hand-computed absolute coordinate — see the cheat-sheet above.

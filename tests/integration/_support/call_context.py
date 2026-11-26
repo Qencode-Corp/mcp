@@ -41,7 +41,6 @@ from qencode_mcp.server.tools import (
     search_qencode_docs,
     start_encode2_raw,
     transcode_video,
-    wait_for_job,
 )
 
 
@@ -56,7 +55,6 @@ _TOOLS = {
     "start_encode2_raw": start_encode2_raw,
     "get_job_status": get_job_status,
     "get_job_status_detailed": get_job_status_detailed,
-    "wait_for_job": wait_for_job,
     "search_qencode_docs": search_qencode_docs,
     "fetch_qencode_doc": fetch_qencode_doc,
     # QCD-4560: reads a completed job's result FILE from storage (not the API),

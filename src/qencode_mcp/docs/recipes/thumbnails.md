@@ -113,7 +113,7 @@ You can submit thumbnails as additional `format` entries alongside a video outpu
 
 ## Other storage backends
 
-For AWS S3, Cloudflare R2, Backblaze B2, Azure Blob, FTP/SFTP, or fan-out, see **`qencode://docs/storage`**. Note: the `thumbnails` (plural) and `speech_to_text` outputs need `url` to be a **folder** path (a folder prefix **without** a trailing `/` — a trailing slash is rejected at submit); `thumbnail` (singular) needs a full filename. `qencode://docs/storage` covers the path-vs-folder rules per output type.
+This connector writes outputs only to Qencode Media Storage (or 24-hour temp storage). AWS, R2, B2, Azure, FTP/SFTP and presigned destinations are rejected — see **`qencode://docs/storage`**. Note: the `thumbnails` (plural) and `speech_to_text` outputs need `url` to be a **folder** path (a folder prefix **without** a trailing `/` — a trailing slash is rejected at submit); `thumbnail` (singular) needs a full filename. `qencode://docs/storage` covers the path-vs-folder rules per output type.
 
 ## Customization notes
 

@@ -75,7 +75,7 @@ _AGENT_ERROR = {
 # regression test in ``tests/unit/test_get_job_status.py`` pins it.
 #
 # Upstream ``/v1/status`` often returns JSON ``null`` for output arrays while a
-# job is in flight. ``get_job_status`` / ``wait_for_job`` normalise those to
+# job is in flight. ``get_job_status`` normalises those to
 # ``[]`` before returning so output-schema validation stays strict.
 _STATUS_OBJECT = {
     "type": "object",
@@ -154,17 +154,6 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     "start_encode2_raw": {"type": "object", "oneOf": [_SUBMIT_SUCCESS, _AGENT_ERROR]},
     "get_job_status": _STATUS_OBJECT,
     "get_job_status_detailed": _STATUS_OBJECT,
-    "wait_for_job": {
-        "type": "object",
-        "properties": {
-            "deprecated": {"type": "boolean"},
-            "task_token": {"type": "string"},
-            "use": {"type": "string"},
-            "instructions": {"type": "string"},
-        },
-        "required": ["deprecated", "task_token", "use", "instructions"],
-        "additionalProperties": False,
-    },
     "list_jobs": _JOBS_CARD,
     "refresh_jobs": _JOBS_CARD,
     "open_player": {
@@ -216,6 +205,7 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "truncated": {"type": "boolean"},
             "result_content": {"type": "string"},
             "result_json": {},
+            "result_json_notice": {"type": "string"},
             "error": {"type": "string"},
         },
         "required": ["url", "content_type", "size_bytes", "truncated", "result_content"],
@@ -235,6 +225,8 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
                         "region": {"type": "string"},
                         "created_at": {"type": "string"},
                         "public": {"type": "boolean"},
+                        "destination_prefix": {"type": "string"},
+                        "cdn_origin": {"type": "string"},
                     },
                     "required": ["name", "region", "created_at", "public"],
                     "additionalProperties": False,
@@ -251,6 +243,8 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "bucket": {"type": "string"},
             "region": {"type": "string"},
             "status": {"type": "string"},
+            "destination_prefix": {"type": "string"},
+            "cdn_origin": {"type": "string"},
             "error": {"type": "string"},
         },
         "required": ["bucket", "region", "status"],
@@ -267,13 +261,18 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
                         "key": {"type": "string"},
                         "size": {"type": "integer"},
                         "last_modified": {"type": "string"},
+                        "extension": {"type": "string"},
+                        "destination_url": {"type": "string"},
+                        "cdn_url": {"type": "string"},
                     },
-                    "required": ["key", "size", "last_modified"],
+                    "required": ["key", "size", "last_modified", "extension"],
                     "additionalProperties": False,
                 },
             },
             "is_truncated": {"type": "boolean"},
             "next_token": {"type": "string"},
+            "region": {"type": "string"},
+            "public": {"type": "boolean"},
             "error": {"type": "string"},
         },
         "required": ["objects", "is_truncated"],
@@ -290,6 +289,25 @@ TOOL_OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["url", "method"],
         "additionalProperties": False,
     },
+    # Live streaming (QCD-4904). The portal allow-list and the health passthrough
+    # both grow fields; a closed object would reject a successful call. Each
+    # tool's docstring is the field contract.
+    "list_live_projects": {"type": "object", "additionalProperties": True},
+    "get_live_project": {"type": "object", "additionalProperties": True},
+    "create_live_project": {"type": "object", "additionalProperties": True},
+    "list_live_streams": {"type": "object", "additionalProperties": True},
+    "get_live_stream": {"type": "object", "additionalProperties": True},
+    "create_live_stream": {"type": "object", "additionalProperties": True},
+    "update_live_stream": {"type": "object", "additionalProperties": True},
+    "delete_live_stream": {"type": "object", "additionalProperties": True},
+    "start_live_stream": {"type": "object", "additionalProperties": True},
+    "stop_live_stream": {"type": "object", "additionalProperties": True},
+    "get_live_stream_key": {"type": "object", "additionalProperties": True},
+    "add_playback_id": {"type": "object", "additionalProperties": True},
+    "remove_playback_id": {"type": "object", "additionalProperties": True},
+    "add_simulcast_target": {"type": "object", "additionalProperties": True},
+    "remove_simulcast_target": {"type": "object", "additionalProperties": True},
+    "get_live_stream_health": {"type": "object", "additionalProperties": True},
     "download_url_to_bucket": {
         "type": "object",
         "properties": {

@@ -299,7 +299,7 @@ On refresh, if the original grant included `openid`, the AS MUST issue a fresh `
 - **Refresh token rotation:** every refresh issues a NEW refresh token and invalidates the old one. Detection of reuse → revoke the entire token family + log security event.
 - Access token TTL: **1 hour**.
 - ID token TTL: **1 hour** (matches access token).
-- Refresh token TTL: **30 days** sliding (extends on use), max absolute **90 days**.
+- Refresh token TTL: **30 days** sliding (extends on use). There is no absolute lifetime: a connector that keeps refreshing is not force-expired. If a grant has had no successful refresh for 30 days, the next refresh still succeeds (a failed refresh is what makes the client show "connection stopped working") but the new 1-hour access token carries `reauth_required: true` and the 30-day window does not slide. Only a new interactive login clears the claim and restarts the window. While the claim is set, the MCP RS refuses every tool call (§5.1).
 
 ### 4.5 `POST /oauth/revoke` (RFC 7009)
 
@@ -408,12 +408,14 @@ The `aud` claim is an array (decision I) so the same access token works both at 
 - `aud` array MUST include `https://mcp.qencode.com` (defense against accidentally accepting an ID token, which has `aud = client_id`).
 - `exp` in the future, `iat` in the past.
 - `scope` covers the operation being performed.
+- If `reauth_required` is true (top-level or under `qencode`), do not run the tool body, the transcode, or the portal derive. Return a normal tool result (`isError` false) with one fixed message: `This Qencode connector has been idle for 30 days and the user must sign in again. Do not retry until they do.` Do not refuse `tools/list`: the client must keep the connector. The claim is absent (or false) on a normal token and is cleared only by a new interactive login.
 
 The RS uses `qencode.project_id` to know which Qencode Project context to act in. The grant is bound to exactly one project (decision D); to switch projects, the user re-authorizes the client.
 
 ### 5.2 Refresh token
 
-Opaque (NOT a JWT). Stored server-side, bcrypt-hashed. Bound to: `user_id`, `client_id`, `project_id`, `resource`, family ID for rotation tracking.
+Opaque (NOT a JWT). Stored server-side, bcrypt-hashed. Bound to: `user_id`, `client_id`, `project_id`, `resource`, family ID for rotation tracking. Idle window: 30 days from the last successful refresh that was not itself an idle refresh. An idle refresh still rotates and still returns a 1-hour access token, but that token has `reauth_required: true` and the window stays expired until the user signs in again.
+
 
 ### 5.3 ID token (JWT, RS256 signed) — OIDC
 
@@ -498,7 +500,7 @@ The MCP server still needs a Qencode session token (the thing returned by `/v1/a
   - `429` — rate-limited (per-instance fairness; prevents one MCP pod from exhausting portal capacity).
   - `5xx` — upstream `/v1/access_token` failure; RS retries with backoff.
 
-This keeps API keys inside the portal. The RS caches the returned `session_token` per `(user_sub, project_id)` in Redis until ~1 minute before `expires_at`, then re-derives.
+This keeps API keys inside the portal. The RS caches the returned `session_token` in-process per `(user_sub, project_id)` until ~60 seconds before `expires_at`, then re-derives. Storage and live (§6.3) are not cached.
 
 ### 6.2 Auth scheme: signed JWT (ES256)
 
@@ -539,7 +541,7 @@ For each incoming request, the portal MUST:
 2. Decode JWT header, look up `kid` in cached JWKS from `https://mcp.qencode.com/.well-known/jwks.json`. Refresh JWKS on cache miss; reject if still unknown.
 3. Verify signature with ES256 against the resolved public key.
 4. Validate `iss == "https://mcp.qencode.com"`.
-5. Validate `aud` exactly matches the request URL (`https://portal.qencode.com/internal/mcp/derive-session-token`). NOT wildcard, NOT prefix match.
+5. Validate `aud` exactly matches the request URL. For this endpoint that is `https://portal.qencode.com/internal/mcp/derive-session-token`. NOT wildcard, NOT prefix match. Storage and live (§6.3) validate `aud` against their own URL.
 6. **Time validation** with explicit clock-skew tolerance. Define `MAX_SKEW = 30 seconds` (single named constant — used for both bounds; tune in one place).
    - Reject if `now >= exp + MAX_SKEW` (token expired, accounting for receiver clock running fast).
    - Reject if `iat > now + MAX_SKEW` (token issued unreasonably far in the future, accounting for issuer clock running fast).
@@ -547,7 +549,7 @@ For each incoming request, the portal MUST:
    - Rationale: 5s was too tight — NTP-synced servers regularly drift by several seconds during reconvergence and validators across data centers can see one-direction skew. 30s is the standard JWT industry default and matches what Auth0, Okta, and AWS Cognito use.
 7. Reject if `(exp - iat) > 120` (cap token lifetime — separate guard, not affected by `MAX_SKEW`; mints SHOULD be 60s).
 8. **Replay defense:** check Redis for `jti`. If present → reject (replay), log security event. If absent → SET with TTL = `(exp + MAX_SKEW) - now` (must outlive the validity window so a replay near `exp` is still caught). The Redis used here MUST be the same instance that holds RS state (§9).
-9. Validate `purpose == "derive_session_token"`.
+9. Validate `purpose` for the endpoint being called. This endpoint requires `derive_session_token`. Storage requires `derive_storage_access`. Live requires `derive_livestream_access`.
 10. Validate `body.user_sub == claim.mcp_user_sub` (defense against confused-deputy where a JWT minted for user A is reused with body claiming user B).
 11. On any validation failure, return 401 and log: timestamp, source IP, `kid`, `jti` (if parseable), failure reason. Rate-limit by source IP to defend against brute-force enumeration.
 
@@ -565,6 +567,17 @@ For each incoming request, the portal MUST:
 
 This is layered on top of network restrictions (firewall + private VPC), not instead of them. If the threat model changes — MCP server moves to a less-trusted network, compliance demands transport-level identity — mTLS can be added on top without changing the JWT layer.
 
+### 6.3 Storage and live siblings
+
+Media Storage and live streaming use the same RS signing key, 60-second TTL, `jti` replay rule, and body check (`user_sub` matches `mcp_user_sub`) as §6.2. Each call mints a fresh JWT. There is no cache. `aud` is that call's URL and `purpose` is bound to it, so a bearer for one endpoint cannot be replayed against another.
+
+| Endpoint | `purpose` | What the portal does |
+| --- | --- | --- |
+| `POST /internal/mcp/derive-storage-access` | `derive_storage_access` | Runs one storage op for the account. Body adds `op` (`list_buckets`, `create_bucket`, `list_objects`, `put_object`, `get_object`, `exists`) and that op's fields. Bucket management returns JSON. Object get/put return short-lived presigned URLs. The storage API key stays in the portal. |
+| `POST /internal/mcp/derive-livestream-access` | `derive_livestream_access` | Runs one live op. Body adds `op` and that op's fields. The portal exchanges the live project's API key and never returns it. There is no live OAuth scope. `503` with `code: live_project_busy` means another request is still creating the first live project; the RS retries that once. |
+
+Defaults: if `PORTAL_STORAGE_DERIVE_URL` or `PORTAL_LIVESTREAM_DERIVE_URL` is unset, the RS rewrites the path of `PORTAL_DERIVE_URL` (`derive-session-token` → `derive-storage-access` or `derive-livestream-access`). Validation step 5 uses the URL actually called, and step 9 uses that endpoint's `purpose`, not always `derive_session_token`.
+
 ---
 
 ## 7. Scopes
@@ -577,13 +590,13 @@ This is layered on top of network restrictions (firewall + private VPC), not ins
 | `offline_access` | Issue refresh tokens (omit → access-only) | ✅ |
 | `transcoding:read` | Get status of jobs the user has submitted | ✅ |
 | `transcoding:write` | Submit and cancel transcoding jobs | ✅ |
-| `cdn:read` / `cdn:write` | Future | ❌ |
-| `streaming:read` / `streaming:write` | Future | ❌ |
-| `player:read` / `player:write` | Future | ❌ |
+| `cdn:read` / `cdn:write` | Not issued | ❌ |
+| `streaming:read` / `streaming:write` | Not issued. Live tools use the existing MCP grant; there is no live scope. | ❌ |
+| `player:read` / `player:write` | Not issued. `open_player` uses `transcoding:read`. | ❌ |
 
 **Consent screen MUST display human-readable descriptions**, not raw scope strings.
 
-Granular by-product scopes from day 1, even if v1 only honors transcoding ones — avoids breaking changes when adding products.
+Media Storage and live streaming do not add OAuth scopes. They use the grant the user already approved for this connector, so a new product does not force re-consent. Transcoding tools still check `transcoding:read` or `transcoding:write`.
 
 ---
 

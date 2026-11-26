@@ -1,13 +1,13 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.qencode/qencode",
-  "description": "Create amazing video experiences with the Qencode API, straight from your AI assistant.",
-  "version": "1.2.0",
-  "website_url": "https://qencode.com",
+  "description": "Video pipeline for AI agents: analyze with AI, transcode to MP4/HLS/DASH, edit, protect and deliver.",
   "repository": {
     "url": "https://github.com/Qencode-Corp/mcp",
     "source": "github"
   },
+  "version": "1.3.0",
+  "websiteUrl": "https://qencode.com",
   "remotes": [
     {
       "type": "streamable-http",

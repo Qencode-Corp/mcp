@@ -1,8 +1,8 @@
 # qencode-mcp
 
-Model Context Protocol (MCP) server for the [Qencode Transcoding API](https://docs.qencode.com/api-reference/transcoding).
+Model Context Protocol (MCP) server for the [Qencode Transcoding API](https://docs.qencode.com/api-reference/transcoding), Media Storage, inline playback, and live streaming.
 
-Connect any MCP-compatible AI client — Claude, Cursor, ChatGPT, Grok, Gemini — to your Qencode account and let it submit, monitor, and reason about transcoding jobs on your behalf.
+Connect any MCP-compatible AI client — Claude, Cursor, ChatGPT, Grok, Gemini — to your Qencode account and let it submit and monitor transcoding jobs, play outputs, manage Media Storage, and operate live streams on your behalf.
 
 
 ## Quick example
@@ -32,12 +32,12 @@ The connector uses standard OAuth 2.1 — no API keys in client config. On first
 | `profile` | Display name |
 | `email` | Account email |
 | `offline_access` | Refresh token |
-| `transcoding:read` | `get_job_status`, `list_jobs`, docs tools |
+| `transcoding:read` | `get_job_status`, `list_jobs`, docs tools, `open_player`, `fetch_job_result` |
 | `transcoding:write` | `transcode_video`, `start_encode2_raw` |
 
-The RS enforces `transcoding:read` and `transcoding:write` on access tokens at the transport layer.
+Transcoding tools check `transcoding:read` or `transcoding:write`. Media Storage and live streaming do not add a scope: they use the same sign-in, so connecting does not ask for a second consent.
 
-Your Qencode API keys never leave the portal. The MCP server derives a short-lived session token per request via an internal portal endpoint.
+Your Qencode API keys, including the live-project key, never leave the portal. The MCP server derives a short-lived session token for transcoding, and calls sibling portal endpoints for storage and live (see [`docs/oauth-spec.md`](docs/oauth-spec.md) §6). Session tokens are cached; storage and live calls are not.
 
 ## Environments
 
@@ -103,40 +103,46 @@ Tip: sign in to [portal.qencode.com](https://portal.qencode.com) in your browser
 | `transcode_video` | Submit a job from a source URL to one or more outputs. Convenience wrapper — auto-injects `encoder_version: 2` (or `1` for VMAF) when omitted. |
 | `start_encode2_raw` | Escape hatch — submit a job with the full `query` JSON exactly as the [Qencode API](https://docs.qencode.com/api-reference/transcoding/#start_encode2___query__attributes--format__attributes) expects. |
 | `get_job_status` | One-shot status snapshot by `task_token`. |
-| `get_job_status_detailed` | Full, authoritative job status, including per-rendition progress and output details. |
-| `list_jobs` | Inline jobs card for the `task_tokens` of the current conversation — status badges, filters, expandable rows, output URLs. The card refreshes itself while any job is still running. |
-| `fetch_job_result` | Read the contents of a result file produced by an analysis job (transcript, VMAF report, metadata, categorization). |
-| `wait_for_job` | Deprecated. Returns immediately and points at `list_jobs`; kept so older conversations do not hit "tool not found". |
+| `get_job_status_detailed` | Same snapshot, plus the per-job master status when it is available (output URLs, sizes, warnings). |
+| `list_jobs` | Inline jobs card (MCP Apps widget) for `task_tokens` from this conversation. Watch in-flight jobs here — the card auto-refreshes. |
+| `refresh_jobs` | Status poll used by the jobs card. Agents call `list_jobs` instead. |
+| `open_player` | Inline player for a Qencode-hosted progressive file or public HLS/DASH manifest. |
+| `fetch_job_result` | Read a completed job's text or JSON result file (transcripts, Video Intelligence, VMAF, metadata) inline. |
 | `search_qencode_docs` | Search the built-in knowledge base of recipes and reference docs. |
 | `fetch_qencode_doc` | Fetch the full content of a knowledge-base resource by `qencode://` URI (tool-based counterpart to `resources/read`). |
 
-**Playback**
+**Media Storage** (account-wide, same sign-in):
 
 | Tool | Description |
 | ---- | ----------- |
-| `open_player` | Render a playable result inline — progressive MP4/WebM or an HLS/DASH manifest. The server applies the calling host's sandbox policy, so which source origins are allowed depends on the client. |
-| `refresh_jobs` | The jobs card's own silent poll. Not meant to be called directly by an agent; it backs the card's auto-refresh and Refresh button. |
+| `list_buckets` | Buckets on the account, with `destination_prefix` and, when public, `cdn_origin`. |
+| `create_bucket` | Create a bucket in `us-west` or `eu-central`. Only when the user asks. |
+| `list_objects` | Keys in a bucket. Copy `cdn_url` or `destination_url`; do not assemble a host. |
+| `get_download_url` | Short-lived presigned GET. Not a durable link, and not an HLS/DASH source. |
+| `download_url_to_bucket` | Server-side copy of a public URL into an existing bucket. Does not transcode. |
 
-**Media Storage**
-
-Bucket management and ingest for Qencode Media Storage. These ride the same OAuth grant as the transcoding tools — no extra scope and no re-consent.
+**Live streaming** (same sign-in; canonical behavior is `qencode://docs/livestream`):
 
 | Tool | Description |
 | ---- | ----------- |
-| `list_buckets` | List the Media Storage buckets available to the account. |
-| `create_bucket` | Create a new bucket. Called only on an explicit request — not to satisfy a missing `destination`. |
-| `list_objects` | Browse the contents of a bucket. |
-| `get_download_url` | Return a time-limited download URL for an existing object. |
-| `download_url_to_bucket` | Server-side copy of a public URL into a bucket (ingest, no transcoding). |
+| `list_live_projects` / `get_live_project` / `create_live_project` | Live projects belong to the account owner. Listing or getting when none exist creates "Your First Live Project". `create_live_project` is only for an extra project the user asked for. The API key is never returned. |
+| `list_live_streams` / `get_live_stream` / `create_live_stream` / `update_live_stream` | Streams on a live project. A new stream stays `created` until `start_live_stream`. |
+| `start_live_stream` / `stop_live_stream` / `delete_live_stream` | Start allocates an encoder. Stop and delete only when the user asks. A `live` stream must be stopped before delete. |
+| `get_live_stream_key` | The only tool that returns `stream_key`, for OBS or ffmpeg. |
+| `add_playback_id` / `remove_playback_id` | Public or authenticated playback ids. Authenticated tokens cannot be signed here. |
+| `add_simulcast_target` / `remove_simulcast_target` | Simulcast URLs must be `rtmp://` or `rtmps://`. |
+| `get_live_stream_health` | Ingest health for the current or last session. Bitrates are kilobits per second. |
 
 ### Resources
 
 The server ships a knowledge base of recipes and reference docs, exposed as MCP resources so the agent can fetch only what it needs. Notable URIs:
 
 - `qencode://docs/best-practices` — composition defaults the agent applies automatically
-- `qencode://docs/storage` — destination compatibility matrix (Qencode S3, R2, AWS S3, Azure, B2, FTP/SFTP)
+- `qencode://docs/storage` — destination compatibility matrix (Qencode S3, R2, AWS S3, Azure, B2, FTP/SFTP) and Media Storage URL rules
+- `qencode://docs/livestream` — live projects, streams, ingest, playback, simulcast, and health. There is no live prompt; agents read this doc.
 - `qencode://docs/error-codes` — error code → cause → fix
 - `qencode://docs/gotchas` — non-obvious API quirks
+- `qencode://docs/player` — which playback URLs `open_player` can show
 - `qencode://schema/digest` — full attribute reference for `start_encode2`
 - `qencode://recipe/<slug>` — one per feature flow: `ai_detection`, `ai_upscaling`, `audio_outputs`, `callbacks`, `clip_trim`, `codec_av1`, `codec_lcevc`, `drm_aes128`, `drm_buydrm`, `drm_doverunner`, `drm_expressplay`, `drm_fairplay_ezdrm`, `drm_forensic_watermark`, `drm_playready_ezdrm`, `drm_widevine_ezdrm`, `hdr_to_sdr`, `hls_abr`, `incremental_abr`, `mp4_ladder`, `per_title_encoding`, `refresh_abr_playlist`, `reliability`, `repack`, `rotate_deinterlace`, `smart_crop`, `smart_thumbnail`, `speech_to_text`, `stitching`, `subtitles`, `thumbnails`, `video_intelligence`, `video_metadata`, `vmaf_quality`, `vr_360`, `vr_mode`, `watermark_logo`, `waveform`
 
@@ -144,21 +150,19 @@ Use `search_qencode_docs` to discover the right recipe URI for a goal.
 
 ### Prompts (slash commands)
 
-In clients that surface MCP prompts, **40** one-shot templates are available. Each tells the agent to read the matching `qencode://recipe/...` resource and submit via `start_encode2_raw`.
+In clients that surface MCP prompts, **40** one-shot templates are available. Each tells the agent to read the matching `qencode://recipe/...` resource and submit via `start_encode2_raw`. Live streaming is not one of them.
 
 **ABR / packaging:** `encode_hls_abr`, `encode_dash_abr`, `encode_mp4_ladder`, `encode_incremental_rung`, `encode_refreshing_playlist`, `remux_repack`
 
-**Codecs / quality:** `encode_av1`, `encode_lcevc`, `tune_per_title`, `check_vmaf`, `ai_upscale_video`, `convert_hdr_to_sdr`
+**Codecs / quality:** `encode_av1`, `encode_lcevc`, `tune_per_title`, `check_vmaf`
 
 **Audio / images / text:** `extract_audio`, `generate_thumbnails`, `generate_smart_thumbnails`, `generate_waveform`, `transcribe`, `add_subtitles`
 
-**Editing / framing:** `trim_clip`, `rotate_video`, `deinterlace_video`, `enable_smart_crop`, `add_watermark`, `add_html_overlay`
+**Edit:** `trim_clip`, `rotate_video`, `deinterlace_video`, `convert_hdr_to_sdr`, `add_watermark`, `add_html_overlay`, `enable_smart_crop`, `ai_upscale_video`
 
-**Immersive:** `enable_vr_mode`, `inject_360_metadata`
+**Probe / analysis / stitch:** `get_video_metadata`, `analyze_video`, `detect_ai_generated`, `stitch_videos`
 
-**Analysis:** `get_video_metadata`, `analyze_video`, `detect_ai_generated`
-
-**Probe / stitch:** `stitch_videos`
+**VR:** `enable_vr_mode`, `inject_360_metadata`
 
 **Production hooks:** `enable_callbacks`, `enable_reliability`
 
@@ -178,7 +182,7 @@ Full threat model and adversarial test coverage: [`docs/security/THREAT_MODEL.md
 
 ```bash
 uv venv && uv pip install -e ".[dev]"
-NO_NETWORK=1 pytest -q              # offline L1 + L2 + L5 (~900 tests)
+NO_NETWORK=1 pytest -q              # offline L1 + L2 + L5
 pytest -m protocol                # MCP wire conformance only
 pytest -m unit                    # per-tool logic (FakeQencode)
 pytest -m security                # OWASP MCP Top 10 adversarial suite
@@ -214,13 +218,13 @@ scoring only, this repo also ships `qencode-mcp-inspect` (stdio, dummy env,
 
 ## Versioning policy
 
-The connector follows [SemVer](https://semver.org/) applied to the **MCP surface** — tools, prompts, resources, OAuth scopes, and supported protocol versions. Qencode HTTP API changes are out of scope (they are the API's own concern, not the connector's).
+The connector version is [SemVer](https://semver.org/) for the MCP surface (tools, resources, prompts, OAuth scopes), not for the Qencode HTTP API.
 
-- **MAJOR** — a breaking surface change: a tool/prompt/resource is removed or renamed, a previously optional argument becomes required, an OAuth scope is added or tightened in a way that forces re-consent, or a supported MCP protocol version is dropped.
-- **MINOR** — a backward-compatible addition: a new tool/prompt/resource, a new optional argument, or a newly supported protocol version.
-- **PATCH** — no change to the surface shape: tool/prompt description rewordings, knowledge-base/doc updates, and bug fixes.
+- **Major** — a client that followed the previous tool, resource, or prompt contract can no longer do so.
+- **Minor** — new tools, resources, or prompts. 1.3.0 added live streaming.
+- **Patch** — fixes and docs that do not change that contract.
 
-Surface changes are guarded by snapshot tests under [`tests/protocol/`](tests/protocol). When you change the surface, regenerate the snapshots (`python scripts/regen_tools_snapshot.py`) and bump the version in the **same** PR: `pyproject.toml`, `src/qencode_mcp/__init__.py`, `server.json`, and a new `CHANGELOG.md` entry must all agree.
+Keep the same version in `pyproject.toml`, `src/qencode_mcp/__init__.py`, `server.json`, `.grok-plugin/plugin.json`, and `CHANGELOG.md`. Tag a release `vX.Y.Z` only after [`docs/release-checklist.md`](docs/release-checklist.md).
 
 ## Links
 

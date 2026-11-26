@@ -40,6 +40,12 @@ def mint_access_token(
     scopes: list[str] | None = None,
     ttl_seconds: int = 3600,
     expired: bool = False,
+    reauth_required: bool | str | int | None = None,
+    extra_claims: dict[str, Any] | None = None,
+    kid: str | None = None,
+    private_key: Any | None = None,
+    algorithm: str = "RS256",
+    drop_claims: tuple[str, ...] = (),
 ) -> str:
     """Build a Bearer token accepted by ``QencodeTokenVerifier`` in tests."""
     now = int(time.time())
@@ -63,14 +69,29 @@ def mint_access_token(
             "account_id": account_id,
         },
     }
-    pem = _as_private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    )
+    if reauth_required is not None:
+        claims["reauth_required"] = reauth_required
+    if extra_claims:
+        claims.update(extra_claims)
+    for name in drop_claims:
+        claims.pop(name, None)
+    signing_key = private_key or _as_private_key
+    if algorithm == "RS256" and private_key is None:
+        pem = _as_private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        signing_key = pem
+    elif algorithm == "RS256" and hasattr(signing_key, "private_bytes"):
+        signing_key = signing_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
     return jwt.encode(
         claims,
-        pem,
-        algorithm="RS256",
-        headers={"kid": _as_kid},
+        signing_key,
+        algorithm=algorithm,
+        headers={"kid": kid or _as_kid},
     )

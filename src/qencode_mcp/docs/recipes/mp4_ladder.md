@@ -86,7 +86,7 @@ Per-title encoding (`optimize_bitrate: 1`) auto-selects the best CRF per scene. 
 
 ## Other storage backends
 
-For AWS S3, Cloudflare R2, Backblaze B2, Azure Blob, FTP/SFTP, fan-out to multiple destinations, or `cache_control` headers, see **`qencode://docs/storage`**. That doc has the per-provider compatibility matrix and ready-to-paste destination snippets. Substitute the destination block in the recipe above.
+This connector writes outputs only to Qencode Media Storage (or 24-hour temp storage). AWS, R2, B2, Azure, FTP/SFTP and presigned destinations are rejected — see **`qencode://docs/storage`**, which also covers fan-out to several Media Storage locations and `cache_control` headers.
 
 ## Customization notes
 

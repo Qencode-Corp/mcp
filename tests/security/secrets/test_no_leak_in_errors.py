@@ -194,7 +194,7 @@ async def test_bridge_redacts_jwt_echoed_in_portal_error_body(
     with pytest.raises(RuntimeError) as exc_info:
         await bridge.derive_session_token("test-user", "test-project")
 
-    message = str(exc_info.value)
+    message = exc_info.value.detail
     assert _FAKE_JWT not in message, (
         "Portal echoed a JWT in its 401 body and it bubbled into the "
         "RuntimeError verbatim — redact_known_secrets is NOT being "
@@ -230,7 +230,7 @@ async def test_bridge_does_not_redact_non_secret_portal_body(
     with pytest.raises(RuntimeError) as exc_info:
         await bridge.derive_session_token("test-user", "test-project")
 
-    message = str(exc_info.value)
+    message = exc_info.value.detail
     assert "unexpected upstream condition" in message, (
         "Plain-text portal error message was redacted by the secrets "
         "filter — the regex is over-broad. Add a negative sample to "
@@ -263,7 +263,7 @@ async def test_bridge_error_truncated_to_known_window(respx_with_fake) -> None:
     # Allow generous slack — header text from the surrounding error
     # contributes some extra bytes — but the dumped body must still
     # be truncated, not the full 10 000 chars.
-    message = str(exc_info.value)
+    message = exc_info.value.detail
     assert len(message) < 1024, (
         f"derive-session-token error message length {len(message)} "
         f"exceeds the documented log-noise budget. If the truncation "
@@ -291,10 +291,37 @@ async def test_bridge_jwt_with_only_secrets_message(respx_with_fake) -> None:
     with pytest.raises(RuntimeError) as exc_info:
         await bridge.derive_session_token("test-user", "test-project")
 
-    message = str(exc_info.value)
+    message = exc_info.value.detail
     assert _FAKE_JWT not in message
     assert REDACTION in message
     # Status code must still be in the message — that's the actionable bit.
     assert "401" in message
 
 
+async def test_bridge_client_message_has_no_url_body_or_hint(respx_with_fake) -> None:
+    """QCD-5490: ``str(BridgeError)`` is what the model sees; keep it short.
+
+    The portal URL, the response body and the operational hint are logged
+    server-side and live only on ``.detail``.
+    """
+    router, _ = respx_with_fake
+    portal_url = bridge.config.PORTAL_DERIVE_URL
+
+    bridge._session_cache.clear()
+    router.post(portal_url).mock(
+        return_value=httpx.Response(
+            401, text='{"detail":"alg value is not allowed","internal":"secret-router"}'
+        )
+    )
+
+    with pytest.raises(bridge.BridgeError) as exc_info:
+        await bridge.derive_session_token("test-user", "test-project")
+
+    message = str(exc_info.value)
+    assert message == "derive-session-token failed: portal returned HTTP 401"
+    assert "/internal/mcp/" not in message
+    assert "secret-router" not in message
+    assert "MCP router was dropped" not in message
+    # The detail is kept for the server-side log.
+    assert "secret-router" in exc_info.value.detail
+    assert "MCP router was dropped" in exc_info.value.detail

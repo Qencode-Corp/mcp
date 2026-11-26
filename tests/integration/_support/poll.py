@@ -1,6 +1,6 @@
 """Poll get_job_status in the L3 harness (not via wait_for_job).
 
-wait_for_job is a tombstone and no longer waits. Tests that need a
+wait_for_job was removed. Tests that need a
 terminal job must poll here.
 """
 

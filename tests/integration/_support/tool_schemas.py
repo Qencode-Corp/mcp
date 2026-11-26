@@ -46,7 +46,6 @@ _TOOL_NAMES = (
     "start_encode2_raw",
     "get_job_status",
     "get_job_status_detailed",
-    "wait_for_job",
     "search_qencode_docs",
     "fetch_qencode_doc",
     "fetch_job_result",

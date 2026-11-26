@@ -8,7 +8,7 @@
       "container": "mp4",
       "video_codec": "h264",
       "audio_codec": "aac",
-      "source_note": "samplelib.com publishes byte-stable test clips under permissive terms; same URL already used by scripts/smoke_tools.py. Default for happy-path / E2E tests."
+      "source_note": "samplelib.com publishes byte-stable test clips under permissive terms; Default for happy-path / E2E tests."
     },
     "tiny_mp4_no_audio": {
       "url": "https://examplefiles.org/files/video/mp4-sample-no-audio.mp4",

@@ -129,25 +129,21 @@ async def test_handler_validation_rejects_bad_source_url(
     proves the handler validator is reached even with the real auth
     context, not bypassed by some auth-mediated short-circuit.
     """
-    error_text = ""
-    error_repr = ""
-    try:
-        await mcp_ctx.call_tool(
-            "transcode_video",
-            {
-                "source": "not-a-url",
-                "outputs": [
-                    {"output": "mp4", "video_codec": "libx264", "resolution": 240}
-                ],
-                "payload": payload_tag("invalid_source"),
-            },
-        )
-    except (ValueError, QencodeAPIError) as e:
-        error_text, error_repr = _stringify_error(e)
-    else:
-        pytest.fail("handler validator did not reject 'not-a-url'")
-
-    _assert_no_secret_leak(error_text, error_repr, label="bad_source_url")
+    result = await mcp_ctx.call_tool(
+        "transcode_video",
+        {
+            "source": "not-a-url",
+            "outputs": [
+                {"output": "mp4", "video_codec": "libx264", "resolution": 240}
+            ],
+            "payload": payload_tag("invalid_source"),
+        },
+    )
+    assert isinstance(result, dict), result
+    error_text = str(result.get("error") or "")
+    assert "not-a-url" in error_text
+    assert "task_token" not in result
+    _assert_no_secret_leak(error_text, repr(result), label="bad_source_url")
 
 
 async def test_handler_validation_rejects_unknown_output_value(
@@ -248,68 +244,43 @@ async def test_http_400_equivalent_real_via_unknown_video_codec(
 
 
 # ---------------------------------------------------------------------------
-# Row: HTTP 400/409/in-band — destination needs creds but none provided.
-# Real api-qa behaviour differs between submit-time and output-time
-# validation; we accept both.
+# Row: external destination — rejected by the RS before any upstream call
+# (QCD-5445: only Qencode Media Storage destinations, never credentials).
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.l3_fails_backend
-async def test_missing_destination_credentials_real_in_band_error(
+async def test_external_destination_rejected_before_submit(
     mcp_ctx: DirectCallContext,
 ) -> None:
-    """#18 / L2-row HTTP 400 — destination without creds: in-band reject or terminal error.
+    """#18 — a non-Media-Storage destination never reaches api-qa.
 
-    The shape depends on whether Qencode validates the destination at
-    submit time or at output time. We accept both: a ``QencodeAPIError``
-    from the start_encode2 call (submit-time validation), OR a terminal
-    status body with ``error != 0`` (deferred validation). Either way,
-    no planted secret may leak.
+    The tool returns a normal result with ``error`` and no ``task_token``,
+    and no planted secret from the request leaks into it.
     """
-    error_text = ""
-    error_repr = ""
-    submitted: dict | None = None
-    try:
-        submitted = await mcp_ctx.call_tool(
-            "transcode_video",
-            {
-                "source": _planted_source_url(),
-                "outputs": [
-                    {
-                        "output": "mp4",
-                        "video_codec": "libx264",
-                        "resolution": 240,
-                        "destination": {
-                            "url": "s3://us-east-1.amazonaws.com/l3-fake-bucket/out.mp4"
-                        },
-                    }
-                ],
-                "payload": payload_tag("missing_creds"),
-            },
-        )
-    except QencodeAPIError as e:
-        error_text, error_repr = _stringify_error(e)
-        assert e.code != 0, f"expected non-zero in-band error code, got: {e!r}"
-        _assert_no_secret_leak(error_text, error_repr, label="missing_creds_submit")
-        return
-
-    assert submitted is not None
-    final = await mcp_ctx.call_tool(
-        "get_job_status", {"task_token": submitted["task_token"]}
+    result = await mcp_ctx.call_tool(
+        "transcode_video",
+        {
+            "source": _planted_source_url(),
+            "outputs": [
+                {
+                    "output": "mp4",
+                    "video_codec": "libx264",
+                    "resolution": 240,
+                    "destination": {
+                        "url": "s3://us-east-1.amazonaws.com/l3-fake-bucket/out.mp4",
+                        "key": _FAKE_AWS_ACCESS_KEY,
+                        "secret": _FAKE_AWS_SECRET_KEY,
+                    },
+                }
+            ],
+            "payload": payload_tag("external_destination"),
+        },
     )
-    # Deferred-validation path: terminal status must signal failure.
-    # We don't wait_for_job here to save quota; the initial status is
-    # often already terminal because api-qa front-loads destination
-    # auth as a synchronous step.
-    assert (
-        final.get("error")
-        or final.get("status") in {"error", "failed"}
-        or "error_description" in final
-    ), (
-        f"job with bad destination neither failed at submit time nor showed "
-        f"a terminal error in status: {final!r}"
-    )
-    _assert_no_secret_leak(str(final), label="missing_creds_status_body")
+    assert isinstance(result, dict), result
+    assert "task_token" not in result
+    error_text = str(result.get("error") or "")
+    assert "Media Storage" in error_text
+    _assert_no_secret_leak(error_text, repr(result), label="external_destination")
 
 
 # ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qencode-mcp"
-version = "1.2.0"
+version = "1.3.0"
 description = "Model Context Protocol server for the Qencode Transcoding API"
 readme = "README.md"
 license = { text = "MIT" }
@@ -35,18 +35,18 @@ dependencies = [
     "mcp-types==2.2.0",
     "httpx==0.28.1",
     "httpx2==2.12.0",
-    # PyJWT 2.10+ was reported to regress ES256 signature encoding so
-    # jwcrypto (used by the portal) rejected it with "The specified alg
-    # value is not allowed". 2.13.0 round-trips through jwcrypto; keep
-    # this pin (see bridge.py + tests/integration).
-    "pyjwt[crypto]==2.13.0",
+    # PyJWT 2.15.0 fixes the 2026 advisory batch (PYSEC-2026-4140..4152,
+    # 4183, GHSA-pxh4-856f-4h89). The old "2.10+ regresses ES256 with
+    # jwcrypto" note was re-tested on 2.15.0 (see bridge.py +
+    # tests/integration); keep the exact pin.
+    "pyjwt[crypto]==2.15.0",
     "cryptography==50.0.1",
     "cffi==2.1.1",
     "pycparser==3.0",
     "anyio==4.15.1",
     "httpcore==1.0.9",
     "httpcore2==2.12.0",
-    "certifi==2026.7.22",
+    "certifi==2026.10.23",
     "idna==3.19",
     "h11==0.16.0",
     "pydantic==2.13.5",
@@ -64,23 +64,25 @@ dependencies = [
     "referencing==0.37.0",
     "rpds-py==2026.6.3",
     "attrs==26.1.0",
-    "opentelemetry-api==1.44.0",
+    "opentelemetry-api==1.45.2",
     "truststore==0.10.4",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0.0",
-    "pytest-asyncio>=0.23.0",
-    "pytest-randomly>=3.15.0",
-    "pytest-cov>=4.1.0",
-    "coverage[toml]>=7.4.0",
-    "respx>=0.21.0",
-    "jsonschema>=4.0.0",
-    "asgi-lifespan>=2.0.0",
-    "hypothesis>=6.100,<6.140",
-    "ruff>=0.5.0",
-    "pyyaml>=6.0",
+    # Exact pins so CI is reproducible. Bump together.
+    "pytest==9.2.0",
+    "pytest-asyncio==1.4.1.post1",
+    "pytest-randomly==5.1.0",
+    "pytest-cov==7.1.0",
+    "coverage[toml]==7.17.2",
+    "respx==0.23.1",
+    "jsonschema==4.26.0",
+    "asgi-lifespan==2.1.0",
+    "hypothesis==6.139.3",
+    "ruff==0.17.4",
+    "pyyaml==6.0.3",
+    "pip-audit==2.10.1",
 ]
 eval = [
     "pyyaml>=6.0",
@@ -94,6 +96,9 @@ qencode-mcp-inspect = "qencode_mcp.inspect:main"
 Homepage = "https://qencode.com"
 Documentation = "https://docs.qencode.com/api-reference/transcoding"
 Source = "https://github.com/Qencode-Corp/mcp"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/qencode_mcp", "/README.md", "/CHANGELOG.md", "/pyproject.toml"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/qencode_mcp"]

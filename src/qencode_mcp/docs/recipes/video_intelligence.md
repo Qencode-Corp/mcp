@@ -11,14 +11,14 @@ based_on: content/tutorials/transcoding/video-intelligence.md
 
 Adds AI analysis of video content. Modes: **description**, **categorization**, **moderation**, **custom** (user prompt), **search** (find moments matching a query).
 
-> **Source restriction:** `source` must be an **https://** URL (not `s3://` or `tus:`) for Video Intelligence outputs.
+> **Source restriction:** `source` must be an **https://** URL (not `s3://` or `tus:`). For a public Media Storage object pass `cdn_url`. A private object has no HTTPS CDN URL — this mode cannot read it; tell the user (do not use `destination_url` or a presigned GET). `media_prompt` is the same https-only rule.
 
-> **`destination` is OPTIONAL.** The `s3://…/yourbucket/vi/` URL in every
-> example below is a **placeholder** — do NOT copy it verbatim and do NOT
-> fabricate a bucket the user never gave. If the user supplies no destination,
+> **`destination` is OPTIONAL.** Do NOT invent an address and do NOT copy a
+> placeholder from the examples below. If the user supplies no destination,
 > **omit the `destination` field entirely**: the result lands in default
-> 24-hour temp storage (warn the user it is temporary). Submitting a
-> placeholder/invalid bucket produces a rejected job.
+> 24-hour temp storage (warn the user it is temporary). If they have a bucket,
+> copy `{destination_prefix}/vi` from `list_buckets` — no trailing slash.
+> Submitting a placeholder/invalid bucket produces a rejected job.
 
 ## Source requirements — check BEFORE submitting
 
@@ -132,7 +132,7 @@ Result example: `{"result": [{"start": 3, "end": 9, "rank": 1}, …]}`.
 
 ## Saving outputs
 
-`destination.url` is a **folder** prefix (no trailing `/` — a trailing slash is rejected at submit). The host must be `s3://<region>.s3.qencode.com/<bucket>/…` with `<region>` from `list_buckets` — `s3://<bucket>/…` is rejected (see `qencode://docs/gotchas` §6b). Optional `result_name` overrides the default filename (`description.json`, `categorization.json`, `moderation.json`, `custom.json`, `search.json`).
+`destination.url` is a **folder** prefix (no trailing `/` — a trailing slash is rejected at submit). Copy `{destination_prefix}/folder` from `list_buckets` — do **not** paste a listed file's `destination_url`. `s3://<bucket>/…` is rejected (see `qencode://docs/gotchas` §6b). Optional `result_name` overrides the default filename (`description.json`, `categorization.json`, `moderation.json`, `custom.json`, `search.json`).
 
 ## Watching completion — do NOT hand-roll a polling loop
 

@@ -95,11 +95,11 @@ Value ranges in `data`:
 
 ## Reading the result
 
-Poll with `wait_for_job` (or a single `get_job_status`). The JSON URL is in the status payload (`texts[]` / similar). Read it with `fetch_job_result`. For an `s3://` URL, call `get_download_url` first.
+Watch the job with `list_jobs`. The JSON URL is in the status payload (`texts[]` / similar). Read it with `fetch_job_result`. For an `s3://` URL, call `get_download_url` first.
 
 ## Other storage backends
 
-See **`qencode://docs/storage`** for AWS S3, Cloudflare R2, B2, Azure, FTP/SFTP destination variants.
+This connector writes outputs only to Qencode Media Storage (or 24-hour temp storage). AWS, R2, B2, Azure, FTP/SFTP and presigned destinations are rejected — see **`qencode://docs/storage`**.
 
 ## Schema pointers
 

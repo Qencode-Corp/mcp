@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "qencode://contract/tool_list_objects",
-  "$comment": "list_objects returns objects[] + is_truncated, plus next_token only when truncated. The empty-bucket case (objects: [], is_truncated: false) is legal. Each object MUST carry key/size/last_modified — that's what the browse→download pipeline consumes.",
+  "$comment": "list_objects returns objects[] + is_truncated, plus next_token only when truncated. The empty-bucket case (objects: [], is_truncated: false) is legal. Each object MUST carry key/size/last_modified. MCP adds extension from the key. Portal emits destination_url and, when public, cdn_url, plus bucket region/public once at the root — MCP forwards those so agents copy URLs instead of assembling hosts.",
   "type": "object",
   "required": ["objects", "is_truncated"],
   "properties": {
@@ -13,13 +13,18 @@
         "properties": {
           "key": { "type": "string" },
           "size": { "type": ["integer", "number"] },
-          "last_modified": { "type": "string" }
+          "last_modified": { "type": "string" },
+          "extension": { "type": "string" },
+          "destination_url": { "type": "string" },
+          "cdn_url": { "type": "string" }
         },
         "additionalProperties": true
       }
     },
     "is_truncated": { "type": "boolean" },
-    "next_token": { "type": "string" }
+    "next_token": { "type": "string" },
+    "region": { "type": "string" },
+    "public": { "type": "boolean" }
   },
   "additionalProperties": true
 }

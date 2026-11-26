@@ -294,3 +294,65 @@ async def test_wrong_type_task_token_does_not_silently_return_success(
             f"non-string task_token returned status={result.get('status')!r} — "
             f"agent would treat as job-done: {result!r}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Failed job: the API says "completed" with error=1; the error flag wins
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_completed_with_error_flag_reports_error(respx_with_fake) -> None:
+    """``status: "completed"`` + ``error: 1`` (e.g. source URL 404) is a failed job.
+
+    A client that reads only ``status`` must not see a failed job as done, and
+    the result must agree with ``list_jobs`` for the same token.
+    """
+    _, fake = respx_with_fake
+    async with tool_auth_context():
+        token = fake.handle("/v1/create_task", {"token": "fake-qencode-session-token"})[1][
+            "task_token"
+        ]
+        fake.set_job_status(
+            token,
+            JobStatus.COMPLETED,
+            percent=100,
+            error=1,
+            error_description="source returned 404",
+        )
+        result = await get_job_status(token)
+
+    assert result["status"] == "error", result
+    assert result["upstream_status"] == "completed", result
+    assert result["error"] == 1, result
+    assert "source returned 404" in result["error_description"], result
+    Draft202012Validator(TOOL_OUTPUT_SCHEMAS["get_job_status"]).validate(result)
+
+
+@pytest.mark.asyncio
+async def test_completed_without_error_flag_is_unchanged(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context():
+        token = fake.handle("/v1/create_task", {"token": "fake-qencode-session-token"})[1][
+            "task_token"
+        ]
+        fake.set_job_status(token, JobStatus.COMPLETED, percent=100)
+        result = await get_job_status(token)
+
+    assert result["status"] == "completed", result
+    assert "upstream_status" not in result, result
+
+
+@pytest.mark.asyncio
+async def test_in_flight_with_error_flag_keeps_its_status(respx_with_fake) -> None:
+    """Only ``completed`` + error is rewritten; a running job is not called failed."""
+    _, fake = respx_with_fake
+    async with tool_auth_context():
+        token = fake.handle("/v1/create_task", {"token": "fake-qencode-session-token"})[1][
+            "task_token"
+        ]
+        fake.set_job_status(token, JobStatus.PROCESSING, percent=40, error=1)
+        result = await get_job_status(token)
+
+    assert result["status"] == "processing", result
+    assert "upstream_status" not in result, result

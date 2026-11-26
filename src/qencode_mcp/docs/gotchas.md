@@ -38,18 +38,22 @@ The Qencode edge occasionally drops `/v1/start_encode2` connections without send
 
 `query.source` accepts:
 - HTTPS URL: `https://example.com/video.mp4`
-- S3 URL with embedded credentials: `s3://KEY:SECRET@bucket/path/video.mp4`
+- Media Storage object: `cdn_url` (public) or `destination_url` (private) from `list_objects`
+- Presigned GET URL the user generated for their own bucket (https, signature in the query string)
+- **Not** a URL with credentials in it (`s3://KEY:SECRET@bucket/…`, `https://user:pass@…`): this connector rejects it and the agent must not ask the user for keys
 - TUS upload reference: `tus:<file_uuid>` after a direct upload via `/v1/upload_file`
-- Stitch list: use the top-level `stitch` array instead of `source` to concatenate multiple inputs.
+- Stitch list: use the top-level `stitch` array instead of `source` to concatenate multiple inputs. Each `stitch[].url` follows the same Media Storage copy rule as `source` (`cdn_url` public / `destination_url` private).
 
 ## 6. Output storage — see `qencode://docs/storage`
 
-Everything about `destination` (per-provider params, omitted-destination behavior, fan-out, cache headers) is in `qencode://docs/storage`. The three most-common pitfalls to remember:
+Everything about `destination` (Media Storage-only policy, omitted-destination behavior, fan-out, cache headers) is in `qencode://docs/storage`. The most-common pitfalls to remember:
 
 - Omitting `destination` puts outputs in **24-hour temp storage** — files vanish.
-- The `permissions` field is documented as "S3 only" but is **rejected by Qencode S3 and Cloudflare R2**. Don't include it for those backends.
+- This connector accepts only Qencode Media Storage destinations, without `key` / `secret`. AWS, R2, B2, Azure, FTP/SFTP and presigned PUT URLs are rejected before submit; do not ask the user for storage credentials.
+- Don't send `permissions` or `storage_class` — Qencode S3 rejects them.
 - **`destination.url` must NOT end with a trailing `/`** — see §6a below.
-- **Qencode Media Storage is `s3://<region>.s3.qencode.com/<bucket>/…`**, region from `list_buckets` — see §6b below. `s3://<bucket>/…` is not that.
+- **Qencode Media Storage:** copy `{destination_prefix}/{new key}` — see §6b.
+  `s3://<bucket>/…` is not that. Do not reuse a listed object's `destination_url` as dest.
 
 ## 6a. `destination.url` must not end with a trailing slash
 
@@ -67,20 +71,21 @@ The API rejects any `destination.url` that ends in `/`, **at submit time**, for 
 
 This is easy to hit on HLS/DASH because a folder prefix *feels* like it should end in `/`. It must not. If you are composing from an older recipe snippet that shows a trailing slash, strip it.
 
-## 6b. Media Storage destination is `s3://<region>.s3.qencode.com/<bucket>/…`
+## 6b. Media Storage destination comes from list tools, not a recipe host
 
 Two composition mistakes look like a missing bucket. Neither is.
 
 **Short form `s3://<bucket>/<key>`** — the API treats this as generic S3 and rejects it at submit (`'key'` / `'secret'` key is required; this MCP surfaces that as a tool `error` instead of opaque error 19). It is **not** a Qencode Media Storage URL, even when `<bucket>` is a name from `list_buckets`.
 
-**Wrong region on the regional host** — `s3://us-west.s3.qencode.com/my-eu-bucket/out.mp4` when `list_buckets` says `eu-central`. Submit succeeds, encode reaches 100%, save fails with `No such bucket` (the error may show `b2://<bucket>/…` — that is the encoder's internal us-west backend, not a protocol you sent). Take `<region>` from `list_buckets` / `create_bucket`. Do not copy `us-west` from a recipe and do not copy the region from a `*.media-storage.<region>.qencode.com` source URL.
+**Assembling the regional host** — `s3://us-west.s3.qencode.com/my-eu-bucket/out.mp4` when the bucket is `eu-central`, or using prod `s3.qencode.com` on QA (`s3-qa`). Submit succeeds, encode reaches 100%, save fails with `No such bucket`. Copy `{destination_prefix}/{new filename or folder}` from `list_buckets` / `create_bucket`. Do not copy a listed object's `destination_url` as dest (that is the existing file, often the source). Do not copy `us-west` from a recipe and do not copy the region from a CDN URL.
 
-**Right:**
-```json
-"destination": { "url": "s3://eu-central.s3.qencode.com/my-eu-bucket/out.mp4" }
-```
+**File vs folder.** Dest is always a **new** path under `destination_prefix`. HLS/DASH, `speech_to_text`, `video_intelligence`, and `thumbnails` write a **folder** of files: `{destination_prefix}/hls` (no trailing slash). `destination_url` on a listed object is that object's read address (`source` / stitch / subs), not a dest.
 
-This MCP rejects the short form at `transcode_video` / `start_encode2_raw`. It cannot rewrite a wrong region — you must read `list_buckets`. See `qencode://docs/storage`.
+This MCP refuses those dest/source mistakes **before** the encoder runs (successful tool result with `error`, not `isError`): unknown bucket, URL that does not start with the listed `destination_prefix` (wrong region or `s3` vs `s3-qa`), file dest whose exact key already exists, or a private `s3://` fetch URL whose object is missing. Folder dests are not occupancy-checked — S3 has no directories.
+
+**Other URLs the encoder fetches** (`stitch[].url`, `format[].distorted`, `subtitles.sources[].source`, `logo.source`, `media_prompt`) follow the same public/`cdn_url` vs private/`destination_url` rule as `source`. Video Intelligence is https-only: private Media Storage cannot be the `source` (see §13).
+
+This MCP rejects the short form at `transcode_video` / `start_encode2_raw`. It cannot rewrite a wrong host — you must copy the prefix the portal returned. See `qencode://docs/storage`.
 
 ## 7. `encoder_version: 2` is the right default
 
@@ -124,13 +129,15 @@ VMAF compares a **reference** video against a **distorted** (encoded/degraded) v
 - `query.source` — the original / reference clip
 - `format[].distorted` — the encoded version to score (separate URL, not a second `source`)
 
+For Media Storage objects, copy `cdn_url` (public) or `destination_url` (private) for **both** — same rule as any other input URL. Do not assemble the host.
+
 Omitting `distorted` fails with `Field distorted must be not empty`. VMAF also requires `encoder_version: 1` (`transcode_video` picks v1 automatically when any output is `vmaf`). See `qencode://recipe/vmaf_quality`.
 
 ## 13. Video Intelligence uses `mode`, not `features`
 
 The analysis type is `format[].mode`, one of: `description`, `categorization`, `moderation`, `search`, `custom`. There is no `features` array — agents often invent `features: ["description"]`, which the API rejects.
 
-Requires `encoder_version: 2`. `source` must be `https://` (not `s3://` or `tus:`).
+Requires `encoder_version: 2`. `source` must be `https://` (not `s3://` or `tus:`). A public Media Storage object is its `cdn_url`. A private object has no HTTPS CDN URL — Video Intelligence cannot read it; tell the user, do not substitute `destination_url` or a presigned GET. `media_prompt` (search-by-image) is the same https-only rule.
 
 **Duration limits (enforced by API — check before submit):**
 

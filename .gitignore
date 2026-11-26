@@ -12,6 +12,8 @@ env/
 # Env / secrets
 .env
 .env.local
+# Per-developer L3 overlays (scripts/integration.py), e.g. env.qa.local
+tests/integration/env.*.local
 *.pem
 .claude
 
@@ -42,3 +44,10 @@ _schema_upstream/
 .vscode/
 *.swp
 .DS_Store
+
+# Local run artifacts
+flake-runs/
+l3-jobs-*.log
+reports/
+*.log
+*.zip

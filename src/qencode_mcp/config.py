@@ -1,9 +1,6 @@
 import os
 import urllib.parse
 
-# Shared Qencode Player site-key used when the portal mints no per-user one.
-DEFAULT_PLAYER_LICENSE_KEY = "194e11b2-74c1-4949-bf6f-8e53e63ba1ad"
-
 
 def _required(name: str) -> str:
     value = os.environ.get(name)
@@ -81,6 +78,13 @@ class Config:
         self.PORTAL_STORAGE_DERIVE_URL = os.environ.get("PORTAL_STORAGE_DERIVE_URL") or (
             self.PORTAL_DERIVE_URL.replace("derive-session-token", "derive-storage-access")
         )
+        # Live streaming bridge (QCD-4904). Same defaulting rule as storage:
+        # swap the path on PORTAL_DERIVE_URL so existing deploys need no new env.
+        self.PORTAL_LIVESTREAM_DERIVE_URL = os.environ.get("PORTAL_LIVESTREAM_DERIVE_URL") or (
+            self.PORTAL_DERIVE_URL.replace(
+                "derive-session-token", "derive-livestream-access"
+            )
+        )
         # HTTP timeout for portal derive POSTs (session + storage). Must outlast
         # the portal handler's worst case (~10 s /v1/access_token exchange +
         # ~10 s player DB lookup). A 10 s client timeout aborted before the
@@ -109,17 +113,70 @@ class Config:
             e.strip() for e in _glama_emails_raw.split(",") if e.strip()
         ]
         # Fallback Qencode Player license key for the inline widget, used when
-        # the portal derive response carries no per-user `player_license_key`
-        # (older portal, or an account with no dedicated MCP player). This is a
-        # PUBLIC client-side site-key, NOT a credential — it grants no API,
-        # account, or storage access. Without it the widget cannot initialize at
-        # all for such users, so it ships with a default; override per
-        # deployment if the shared key is rotated.
-        self.QENCODE_PLAYER_LICENSE_KEY = os.environ.get(
-            "QENCODE_PLAYER_LICENSE_KEY", DEFAULT_PLAYER_LICENSE_KEY
-        )
+        # the portal derive response carries no per-user `player_license_key`.
+        # PUBLIC client-side site-key, not a credential, but kept out of source
+        # (QCD-5452): set QENCODE_PLAYER_LICENSE_KEY per deployment. Unset → no
+        # fallback; users without a portal-minted key get no inline player.
+        self.QENCODE_PLAYER_LICENSE_KEY = os.environ.get("QENCODE_PLAYER_LICENSE_KEY", "")
         # Player environment passed to qPlayer ("qa" | "prod"). Defaults to prod.
         self.QENCODE_PLAYER_ENV = os.environ.get("QENCODE_PLAYER_ENV", "prod")
+        # QA-only OpenAI review diagnostic. When enabled, the server omits the
+        # inline player tool and its ui:// resources from discovery. It exists
+        # solely to isolate a failing third-party review scan; never enable it
+        # in a normal deployment.
+        self.MCP_REVIEW_HIDE_PLAYER = _env_bool("MCP_REVIEW_HIDE_PLAYER", default=False)
+        # Second QA-only review diagnostic: retain `open_player` in tools/list
+        # but remove its UI metadata and every player `ui://` resource. This
+        # distinguishes tool discovery from the widget/CSP review path. If both
+        # diagnostic flags are set, MCP_REVIEW_HIDE_PLAYER takes precedence.
+        self.MCP_REVIEW_PLAYER_TOOL_ONLY = _env_bool(
+            "MCP_REVIEW_PLAYER_TOOL_ONLY", default=False
+        )
+        # Third QA-only review diagnostic: expose the same tool through a
+        # static UI resource with no resource metadata, external scripts, or
+        # nested frame. This isolates generic UI-template review from the
+        # production player HTML/CSP. Hide-player and tool-only take precedence.
+        self.MCP_REVIEW_PLAYER_MINIMAL_UI = _env_bool(
+            "MCP_REVIEW_PLAYER_MINIMAL_UI", default=False
+        )
+        # Fourth QA-only review diagnostic: keep the same static placeholder
+        # but attach the production player widget metadata. This isolates CSP
+        # and frame-policy review from player HTML/JavaScript. The preceding
+        # three diagnostic flags take precedence.
+        self.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP = _env_bool(
+            "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP", default=False
+        )
+        # Fifth QA-only review diagnostic: retain production CSP origin lists
+        # but remove iframe and redirect declarations. This isolates the
+        # stricter nested-frame review path. The preceding flags take priority.
+        self.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_NO_FRAME = _env_bool(
+            "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_NO_FRAME", default=False
+        )
+        # Sixth QA-only review diagnostic: retain only the OpenAI redirect
+        # allowlist from the nested-player path, not either iframe declaration.
+        # Hide-player and tool-only take priority; this profile takes priority
+        # over the other minimal-UI CSP variants.
+        self.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_REDIRECT_ONLY = _env_bool(
+            "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_REDIRECT_ONLY", default=False
+        )
+        # Seventh QA-only review diagnostic: restore the OpenAI iframe
+        # declaration alongside its redirect allowlist, while retaining the
+        # absence of the standard ``ui.csp.frameDomains`` declaration.
+        # Hide-player and tool-only take priority; this profile takes priority
+        # over the other minimal-UI CSP variants.
+        self.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_OPENAI_FRAME_ONLY = _env_bool(
+            "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_OPENAI_FRAME_ONLY", default=False
+        )
+
+        # Eighth QA-only review diagnostic: restore only the standard
+        # ``ui.csp.frameDomains`` declaration. The OpenAI-specific frame and
+        # redirect fields stay absent so this confirms whether the standard
+        # iframe declaration alone triggers the review scan.
+        # Hide-player and tool-only take priority; this profile takes priority
+        # over the other minimal-UI CSP variants.
+        self.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_UI_FRAME_ONLY = _env_bool(
+            "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_UI_FRAME_ONLY", default=False
+        )
 
         # ---------------------------------------------------------------
         # Usage analytics (QCD-4520). ALL vars here are OPTIONAL and default

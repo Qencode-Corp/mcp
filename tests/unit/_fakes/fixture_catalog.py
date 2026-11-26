@@ -35,7 +35,7 @@ def _deep_replace(value: Any, old: str, new: str) -> Any:
 
 
 class FixtureCatalog:
-    """QA JSON templates captured by ``scripts/capture_qa_fixtures.py``."""
+    """QA JSON templates captured from live QA (capture script removed, QCD-5452)."""
 
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()

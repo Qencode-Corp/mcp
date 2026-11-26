@@ -14,8 +14,8 @@ appears at two different layers of the stack:
 
 2. **Polling cap** (``MAX_POLLS``). Historical 1-hour ceiling (720 iterations
    at a 5 s interval) from when ``wait_for_job`` polled ``/v1/status``.
-   That tool is now a tombstone and returns immediately, so the cap is no
-   longer enforced on a tool path. The constant is kept so an accidental
+   That tool has been removed, so the cap is no longer enforced on a tool
+   path. The constant is kept so an accidental
    drop (or a future poller) stays reviewable; the jobs-list widget has
    its own independent auto-refresh ceiling.
 
@@ -26,7 +26,7 @@ case is well under 64 KiB. 1 MiB leaves two orders of magnitude of
 headroom; tightening it to ~256 KiB would be reasonable in a future
 review but is **not** what this layer is for. ``MAX_POLLS = 720`` at a
 5 s interval is one hour — kept as a documented ceiling even though
-``wait_for_job`` no longer polls.
+``wait_for_job`` has been removed.
 
 Known limitations (intentional, documented for review):
 
@@ -53,8 +53,8 @@ MAX_REQUEST_BYTES: int = 1_048_576
 """Hard ceiling on request body size, in bytes (1 MiB). See module docstring."""
 
 MAX_POLLS: int = 720
-"""Historical 1-hour poll ceiling (720 × 5 s). ``wait_for_job`` no longer
-polls — this constant is not enforced on a live tool path. Keep the
+"""Historical 1-hour poll ceiling (720 × 5 s). ``wait_for_job`` has been
+removed — this constant is not enforced on a live tool path. Keep the
 value pinned so a future poller cannot silently drop to a tiny cap.
 """
 

@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 # Independent of the player cache key — bump this when the jobs HTML or its
 # CSP ``_meta`` changes, not when the player changes.
-JOBS_WIDGET_VERSION = "v23"
+JOBS_WIDGET_VERSION = "v24"
 JOBS_WIDGET_URI = f"ui://widget/qencode-jobs-{JOBS_WIDGET_VERSION}.html"
 JOBS_WIDGET_URI_TEMPLATE = "ui://widget/qencode-jobs-{version}.html"
 
@@ -760,7 +760,29 @@ _JOBS_WIDGET_TEMPLATE = """<!doctype html>
     var out = readOpenAiOutput();
     if (out && Array.isArray(out.jobs)) rememberTokens(jobIds(out.jobs));
   }
+  function emptyCardNote(out) {
+    if (!out || !Array.isArray(out.jobs) || out.jobs.length) return "";
+    return unwrap(out.client_note);
+  }
+  function showEmptyCardNote(msg) {
+    loaded = true;
+    hostOutputLocked = true;
+    stopAutoRefresh();
+    var summary = document.getElementById("qj-summary");
+    if (summary) summary.textContent = "";
+    var filters = document.getElementById("qj-filters");
+    if (filters) filters.style.display = "none";
+    var btn = document.getElementById("qj-refresh");
+    if (btn) btn.hidden = true;
+    var list = document.getElementById("qj-list");
+    if (list) {
+      list.innerHTML = '<p style="padding:24px 16px;margin:0;font-size:13px;color:var(--text-secondary);">' + text(msg) + "</p>";
+    }
+    reportSize();
+  }
   function bootFromHost() {
+    var noted = emptyCardNote(readOpenAiOutput());
+    if (noted) { showEmptyCardNote(noted); return; }
     collectBootTokens();
     if (hostOutputLocked || refreshing) return;
     if (!tokensForRefresh().length) return;
@@ -909,6 +931,8 @@ _JOBS_WIDGET_TEMPLATE = """<!doctype html>
         return;
       }
       var peek = extractOutput(d.params);
+      var note = emptyCardNote(peek);
+      if (note) { showEmptyCardNote(note); return; }
       if (peek && Array.isArray(peek.jobs)) rememberTokens(jobIds(peek.jobs));
       if (!hostOutputLocked) bootFromHost();
       return;

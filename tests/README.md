@@ -3,7 +3,7 @@
 | Layer | Path | Marker | What it checks |
 | --- | --- | --- | --- |
 | L1 | `tests/protocol/` | `protocol`, `fuzz` | MCP wire: initialize, tools/list, resources, auth, JSON-RPC |
-| L2 | `tests/unit/` | `unit` | Per-tool logic against `FakeQencode` (no network) |
+| L2 | `tests/unit/` | `unit` | Per-tool logic against `FakeQencode` (no network), including Media Storage and live streaming (`test_livestream_tools.py`, `shared/test_livestream_bridge.py`) |
 | L3 | `tests/integration/` | `l3`, `l3_smoke`, `l3_creates_jobs`, … | Live QA or PROD stack — manual / Jenkins only |
 | L4 | `evals/` | — | LLM agent evals (fake MCP) — see `evals/README.md` |
 | L5 | `tests/security/` | `security` | OWASP MCP Top 10 — see `docs/security/THREAT_MODEL.md` |
@@ -15,7 +15,7 @@
 NO_NETWORK=1 pytest -q
 ```
 
-`NO_NETWORK=1` enables the session guard in `tests/_support/network_guard.py`. Do not run L1/L2/L5 without it. ~400 tests; run `pytest --collect-only -q` for the exact count.
+`NO_NETWORK=1` enables the session guard in `tests/_support/network_guard.py`. Do not run L1/L2/L5 without it. Run `pytest --collect-only -q` for the exact count.
 
 L3 needs `L3_INTEGRATION=1` and real env — see `tests/integration/README.md`. Never combine `L3_INTEGRATION=1` with `NO_NETWORK=1`.
 

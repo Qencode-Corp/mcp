@@ -62,9 +62,13 @@ async def test_numeric_boundaries_do_not_crash(
 @given(top_level_format=st.text(min_size=1, max_size=20))
 @pytest.mark.asyncio
 async def test_format_inversion_guard_holds(respx_with_fake, top_level_format: str) -> None:
-    """Property: top-level ``format: <string>`` is always rejected at the tool boundary."""
+    """Property: top-level ``format: <string>`` is always rejected at the tool boundary.
+
+    It comes back as ``{"error": ...}`` (an agent mistake, QCD-5238), never submitted.
+    """
     _, fake = respx_with_fake
     async with tool_auth_context(scopes=["transcoding:write"]):
-        with pytest.raises(ValueError):
-            await start_encode2_raw({"source": "https://x/", "format": top_level_format})
+        result = await start_encode2_raw({"source": "https://x/", "format": top_level_format})
+    assert "STRING" in result["error"]
+    assert "task_token" not in result
     assert fake.calls == [], "inversion guard let the call through"

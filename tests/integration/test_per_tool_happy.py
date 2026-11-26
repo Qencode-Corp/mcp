@@ -170,32 +170,6 @@ async def test_get_job_status_detailed_returns_valid_shape(
     validate_tool_output("get_job_status_detailed", detailed)
 
 
-@pytest.mark.l3_creates_jobs
-@pytest.mark.l3_full_only
-async def test_wait_for_job_returns_tombstone(
-    mcp_ctx: DirectCallContext,
-    shared_baseline_job: dict,
-) -> None:
-    """#10 — wait_for_job is a tombstone; body matches the deprecated schema.
-
-    Shares ``shared_baseline_job`` with ``test_get_job_status_*``. The
-    tool must not poll; it echoes the token and points at ``list_jobs``.
-    """
-    final = await mcp_ctx.call_tool(
-        "wait_for_job",
-        {
-            "task_token": shared_baseline_job["task_token"],
-            "timeout_seconds": 300,
-            "poll_interval": 5,
-        },
-    )
-    validate_tool_output("wait_for_job", final)
-    assert final.get("deprecated") is True
-    assert final.get("use") == "list_jobs"
-    assert final.get("task_token") == shared_baseline_job["task_token"]
-    assert "list_jobs" in (final.get("instructions") or "")
-
-
 # ---------------------------------------------------------------------------
 # Seed-coverage happy paths — exercise the other shape-classes pinned in
 # tests/integration/_seed/resources.json (Phase 2 §"Seed data: 3-5 short

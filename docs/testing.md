@@ -45,7 +45,7 @@ python scripts/integration.py qa doctor
 python scripts/integration.py qa all
 
 # Raw pytest:
-set -a; . tests/integration/env.qa; set +a
+set -a; . tests/integration/env.qa; . tests/integration/env.qa.local; set +a  # .local: L3_USER_SUB / L3_PROJECT_ID
 export L3_INTEGRATION=1
 pytest -q tests/integration
 ```
@@ -95,6 +95,7 @@ The script decodes the token without verifying its signature and asserts the cla
 | File / area | Category | Coverage |
 | ----------- | -------- | -------- |
 | `test_<tool>.py` (×7) | **B** Input validation | happy + validation per tool |
+| `test_livestream_tools.py`, `shared/test_livestream_bridge.py` | **B** | Live tools and `derive_livestream_access`: no extra OAuth scope, one retry on `live_project_busy`, recoverable portal codes returned as normal results |
 | `test_fetch_job_result.py` | **B** + **F** | result-file read (QCD-4560): JSON/text inlining, mislabelled content-type, s3/scheme/SSRF/binary rejections before any fetch, the text-vs-binary classification table, and the byte-cap read loop |
 | `test_tool_contracts.py` | **C** Output schema | every tool result validates against outputSchema |
 | `test_error_mapping.py` | **D** Error mapping | HTTP 400/401/403/404/409/429/5xx, malformed body, network retry |

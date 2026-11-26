@@ -20,6 +20,12 @@ def _prompt_with_recipe(recipe_slug: str, user_intent: str) -> list[Message]:
             f"canonical JSON shape and customization notes. Apply the composition "
             f"defaults from this server's instructions. Compose the `{{\"query\": "
             f"{{...}}}}` payload and submit via the `start_encode2_raw` tool.\n\n"
+            f"A `destination.url` must be a Qencode Media Storage URL "
+            f"(`{{destination_prefix}}/...` from `list_buckets`) with no `key` or "
+            f"`secret`; with no destination, omit it. If the destination above is "
+            f"anything else (AWS, R2, Azure, FTP, a presigned URL), tell the user "
+            f"this connector writes only to Media Storage and do not ask for "
+            f"credentials. A `callback_url` must be a public `https://` URL.\n\n"
             f"After submit, in the SAME reply call `list_jobs` with the new "
             f"`task_token`. If the job is already Done with a playable video URL "
             f"(mp4/webm/HLS/DASH), also call `open_player`. If the deliverable is "
@@ -555,8 +561,8 @@ def analyze_video_prompt(
         else (
             " No destination given: OMIT the destination field entirely so the output "
             "lands in default 24-hour temp storage, and warn the user it is temporary. "
-            "Do NOT fabricate or copy a placeholder bucket URL (e.g. the "
-            "s3://…/yourbucket/vi/ shown in the recipe) — that produces an invalid job."
+            "Do NOT fabricate a destination. A real folder is "
+            "`{destination_prefix}/vi` from `list_buckets`, with no trailing slash."
         )
     )
     prompt_clause = f" Custom/search prompt: {prompt}." if prompt else ""
@@ -677,7 +683,7 @@ def tune_per_title_prompt(
 
 @mcp.prompt(
     name="enable_callbacks",
-    description="Add webhook callbacks to a transcoding job so your server is notified on queue / save / error events.",
+    description="Add an https:// webhook callback to a transcoding job so your server is notified on queue / save / error events.",
 )
 def enable_callbacks_prompt(
     callback_url: str,

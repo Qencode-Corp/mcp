@@ -159,4 +159,4 @@ See also: `qencode://recipe/hls_abr` (base HLS ladder), `qencode://recipe/refres
 - Distinguish from **`refresh_playlist`**: `refresh_playlist` updates the master playlist as renditions finish *within one job*. `incremental_tag` reuses renditions *across multiple jobs over time*. They're different features and can be combined.
 - Auto-generated tag format may change. Store the value Qencode gave you, don't try to predict it.
 - The unlink-doesn't-delete behavior catches teams who assume removing a rung frees storage. Bake a cleanup step into your pipeline if storage cost matters.
-- Be careful with credentials — keep `key`/`secret` on each destination object across all jobs in the chain (Qencode S3 doesn't need them; AWS/R2/etc. do per `qencode://docs/storage`).
+- Keep the same Media Storage destination prefix across all jobs in the chain. Never add `key`/`secret` — this connector rejects them (see `qencode://docs/storage`).

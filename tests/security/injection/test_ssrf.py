@@ -416,7 +416,6 @@ def test_assert_safe_storage_endpoint_rejects_malformed(label: str, url: str) ->
         ("hostname-localhost", "http://localhost/v.mp4"),
         ("private-rfc1918", "http://10.0.0.1/v.mp4"),
         ("numeric-127.0.0.1", "http://2130706433/v.mp4"),
-        ("scheme-file", "file:///etc/passwd"),
     ],
 )
 async def test_transcode_video_rejects_ssrf_before_upstream(
@@ -433,6 +432,19 @@ async def test_transcode_video_rejects_ssrf_before_upstream(
     async with tool_auth_context(scopes=["transcoding:write"]):
         with pytest.raises(ValueError):
             await transcode_video(url, [{"output": "mp4"}])
+    assert_no_upstream_call(fake)
+
+
+@pytest.mark.asyncio
+async def test_transcode_video_returns_error_for_file_scheme_before_upstream(
+    respx_with_fake,
+) -> None:
+    """A non-allow-listed scheme is returned in-band (QCD-5425), never sent upstream."""
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video("file:///etc/passwd", [{"output": "mp4"}])
+    assert isinstance(result, dict) and "error" in result, result
+    assert "must start with one of" in result["error"]
     assert_no_upstream_call(fake)
 
 
@@ -572,8 +584,10 @@ async def test_fetch_job_result_rejects_ssrf_before_fetch(
     """No GET leaves the RS for a dangerous result URL."""
     _, fake = respx_with_fake
     async with tool_auth_context(scopes=["transcoding:read"]):
-        with pytest.raises(ValueError):
-            await fetch_job_result(url)
+        result = await fetch_job_result(url)
+    # A normal tool result (not isError) carrying the reason; nothing fetched.
+    assert result["error"]
+    assert result["result_content"] == ""
     assert_no_upstream_call(fake)
 
 

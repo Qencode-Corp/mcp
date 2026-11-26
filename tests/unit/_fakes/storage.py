@@ -4,7 +4,8 @@ Wired at the ``httpx`` boundary via ``respx`` so ``bridge.derive_storage_access`
 and the streaming upload in ``storage.stream_source_to_presigned_put`` run
 unmodified. Mirrors the portal contract consumed by the five Media Storage
 tools (``list_buckets`` / ``create_bucket`` / ``list_objects`` /
-``get_download_url`` / ``download_url_to_bucket``).
+``get_download_url`` / ``download_url_to_bucket``). ``exists`` HEADs an
+exact key (``{exists: true|false}``; missing bucket is ``bucket_not_found``).
 
 Three respx surfaces are registered together:
 
@@ -164,42 +165,85 @@ class FakeStorage:
             return self._get_object(params)
         if op == "put_object":
             return self._put_object(params)
+        if op == "exists":
+            return self._exists(params)
         return 400, {"detail": f"unknown op {op!r}", "code": "invalid_op"}
 
+    def _destination_prefix(self, region: str, name: str) -> str:
+        return f"s3://{region}.s3-qa.qencode.com/{name}"
+
+    def _cdn_origin(self, region: str, name: str) -> str:
+        return f"https://{name}.media-storage.{region}.qencode.com"
+
     def _list_buckets(self) -> list[dict[str, Any]]:
-        return [
-            {
+        result = []
+        for name, m in sorted(self.buckets.items()):
+            entry = {
                 "name": name,
                 "region": m["region"],
                 "created_at": m["created_at"],
                 "public": m["public"],
+                "destination_prefix": self._destination_prefix(m["region"], name),
             }
-            for name, m in sorted(self.buckets.items())
-        ]
+            if m["public"]:
+                entry["cdn_origin"] = self._cdn_origin(m["region"], name)
+            result.append(entry)
+        return result
 
     def _create_bucket(self, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         name = str(params.get("name", ""))
         region = str(params.get("region", "us-west"))
         if name in self.buckets:
-            return 200, {
+            existing = self.buckets[name]
+            out = {
                 "bucket": name,
-                "region": self.buckets[name]["region"],
+                "region": existing["region"],
                 "status": "exists",
+                "destination_prefix": self._destination_prefix(existing["region"], name),
             }
+            if existing["public"]:
+                out["cdn_origin"] = self._cdn_origin(existing["region"], name)
+            return 200, out
         self.add_bucket(name, region=region)
-        return 200, {"bucket": name, "region": region, "status": "created"}
+        out = {
+            "bucket": name,
+            "region": region,
+            "status": "created",
+            "destination_prefix": self._destination_prefix(region, name),
+        }
+        if self.buckets[name]["public"]:
+            out["cdn_origin"] = self._cdn_origin(region, name)
+        return 200, out
 
     def _list_objects(self, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         bucket = str(params.get("bucket", ""))
         if bucket not in self.buckets:
             return 404, {"detail": "bucket not found", "code": "bucket_not_found"}
+        meta = self.buckets[bucket]
+        region = meta["region"]
+        public = bool(meta["public"])
         prefix = str(params.get("prefix") or "")
-        objs = [
-            {"key": key, "size": meta["size"], "last_modified": meta["last_modified"]}
-            for key, meta in sorted(self.objects.get(bucket, {}).items())
-            if key.startswith(prefix)
-        ]
-        return 200, {"objects": objs, "is_truncated": False}
+        dest_prefix = self._destination_prefix(region, bucket)
+        cdn_origin = self._cdn_origin(region, bucket) if public else None
+        objs = []
+        for key, obj in sorted(self.objects.get(bucket, {}).items()):
+            if not key.startswith(prefix):
+                continue
+            entry = {
+                "key": key,
+                "size": obj["size"],
+                "last_modified": obj["last_modified"],
+                "destination_url": f"{dest_prefix}/{key}",
+            }
+            if cdn_origin is not None:
+                entry["cdn_url"] = f"{cdn_origin}/{key}"
+            objs.append(entry)
+        return 200, {
+            "objects": objs,
+            "is_truncated": False,
+            "region": region,
+            "public": public,
+        }
 
     def _get_object(self, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         bucket = str(params.get("bucket", ""))
@@ -233,6 +277,14 @@ class FakeStorage:
             "method": "PUT",
             "expires_at": None,
         }
+
+    def _exists(self, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        bucket = str(params.get("bucket", ""))
+        key = str(params.get("key", ""))
+        if bucket not in self.buckets:
+            return 404, {"detail": "bucket not found", "code": "bucket_not_found"}
+        stored = self.objects.get(bucket, {})
+        return 200, {"exists": bool(key) and key in stored}
 
 
 def _split_presigned_path(path: str) -> tuple[str | None, str | None]:

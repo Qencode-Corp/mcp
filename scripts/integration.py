@@ -16,25 +16,21 @@ Usage:
         storage     Media Storage bucket tools (QA passes; prod fails until deploy)
         cheap       everything that does NOT create jobs
         contract    contract-drift tests (creates 1 job)
-        capture     dump QA JSON fixtures to evals/fixtures/qa (creates 1+ jobs)
         jobs        every test that creates jobs (happy + e2e + contract)
         all         full integration suite
         prod-smoke  only the prod /.well-known/jwks endpoint check
 
 Per-machine setup (once):
-    1. The qencode-mcp systemd unit on the same host reads
-       <repo>/envconf/mcp_rs_key.pem (its MCP_RS_PRIVATE_KEY_PEM_FILE).
-       env.qa / env.prod point at the same file deliberately — sharing
-       the live deploy key keeps tests and runtime on the same kid,
-       and prevents the "renamed the file -> systemd unit crash-loops"
-       outage we hit once. envconf/ is gitignored.
+    1. Put an ES256 RS key the target portal trusts at
+       <repo>/envconf/mcp_rs_key.pem (env.qa / env.prod point there).
+       envconf/ is gitignored.
     2. (optional) replace seed URLs in tests/integration/_seed/resources.json
        with short public-HTTPS mp4s to unlock job-creating targets. The
        e2e tests use Qencode's built-in 24h default storage and need no
        external S3 bucket.
 
-Everything else (endpoints, sub, project_id, account_id) lives in the
-committed env.qa / env.prod files. From then on every run is just:
+Endpoints live in the committed env.qa / env.prod files; tenant ids
+(sub, project_id, account_id) go in env.<profile>.local or the shell env. From then on every run is just:
 
     python scripts/integration.py qa doctor
     python scripts/integration.py qa cheap
@@ -86,15 +82,13 @@ PYTEST_SELECTORS: dict[str, list[str]] = {
     "prod-smoke": ["tests/integration/test_prod_smoke.py"],
 }
 
-CAPTURE_SCRIPT = REPO_ROOT / "scripts" / "capture_qa_fixtures.py"
-
-ALL_TARGETS = ("doctor", "capture", *PYTEST_SELECTORS)
+ALL_TARGETS = ("doctor", *PYTEST_SELECTORS)
 
 # Targets that should run the smoke suite (with --exitfirst) BEFORE the
 # main selector. If smoke fails, the wrapper aborts the run and does
 # NOT create any Qencode jobs (Phase 2 §"Smoke gates the suite"). The
 # ``smoke`` target itself runs unchanged — re-gating it would loop.
-TARGETS_WITH_SMOKE_GATE = frozenset({"cheap", "contract", "jobs", "all", "capture", "storage"})
+TARGETS_WITH_SMOKE_GATE = frozenset({"cheap", "contract", "jobs", "all", "storage"})
 
 # Per-target heads-up shown before pytest starts so the operator knows what
 # they're committing to. Numbers are rough but realistic for the current
@@ -108,7 +102,6 @@ TARGET_PROLOGUE: dict[str, dict] = {
     "storage": {"tests": 4, "jobs": 0, "minutes": "~30s"},
     "cheap": {"tests": 12, "jobs": 0, "minutes": "~10s"},
     "contract": {"tests": 4, "jobs": 1, "minutes": "1-5 min"},
-    "capture": {"tests": 0, "jobs": 1, "minutes": "1-5 min"},
     # 12 selected by -m l3_creates_jobs:
     #   * 2 happy-path submits (transcode_video, start_encode2_raw)
     #   * 2 status/wait readers sharing one baseline job via the
@@ -420,7 +413,7 @@ def preflight(target: str) -> None:
     # For job-creating targets, fail fast if a seed URL is broken — it's
     # cheaper to abort here than to discover it after 6 minutes of
     # pytest collection + bridge setup.
-    if target in ("contract", "jobs", "all", "capture", "storage") and not check_seed_videos():
+    if target in ("contract", "jobs", "all", "storage") and not check_seed_videos():
         fail("seed verification failed — run 'doctor' for details")
         sys.exit(2)
     ok("env looks sane — running pytest")
@@ -524,29 +517,6 @@ def main(argv: list[str]) -> int:
     if target == "doctor":
         return run_doctor(profile, env_file, overlay)
 
-    if target == "capture":
-        if profile != "qa":
-            fail("capture target is only supported for profile=qa")
-            return 2
-        _print_prologue(profile, target)
-        info("Pre-flight checks for target=capture (profile=qa)")
-        preflight(target)
-        os.chdir(REPO_ROOT)
-        if target in TARGETS_WITH_SMOKE_GATE:
-            smoke_cmd = [
-                sys.executable, "-m", "pytest", "-v", "--exitfirst",
-                "--durations=10", "--tb=short",
-                *PYTEST_SELECTORS["smoke"],
-            ]
-            info("smoke gate: " + " ".join(smoke_cmd))
-            rc = subprocess.call(smoke_cmd)
-            if rc != 0:
-                fail(f"smoke gate failed (pytest exit {rc}); aborting capture")
-                return rc
-        cap_cmd = [sys.executable, str(CAPTURE_SCRIPT), *extra]
-        info("exec: " + " ".join(cap_cmd))
-        return subprocess.call(cap_cmd)
-
     _print_prologue(profile, target)
     if repeat > 1:
         info(
@@ -603,6 +573,9 @@ def main(argv: list[str]) -> int:
         # the wrapper's rc. We deliberately do NOT chain a teardown step
         # here: any Qencode-side cleanup belongs in the nightly janitor
         # workflow, not in a per-developer wrapper.
+        if sys.platform == "win32":
+            # Windows execvp re-splits args on spaces (breaks `-m "not l3_smoke"`).
+            return subprocess.call(base_cmd)
         os.execvp(base_cmd[0], base_cmd)
 
     # --repeat path: subprocess loop so we can keep going after a failing

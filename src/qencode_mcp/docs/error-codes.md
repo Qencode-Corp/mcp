@@ -120,7 +120,7 @@ QA docs: *"One or more request parameters failed validation."* Production docs s
 3. **The `query` form field wasn't double-wrapped** as `{"query": {...inner...}}`. (This MCP's client wraps automatically, so it's mostly relevant to direct API callers.)
    **How to fix:** wrap the JSON: `{"query": {"source": "...", "format": [...]}}`. See `qencode://docs/gotchas` §1.
 4. **`destination.url` is `s3://<bucket>/…` (no `*.s3.qencode.com` host).** The API treats that as generic S3 and demands `key`/`secret`. This MCP now rejects that shape at the tool boundary.
-   **How to fix:** `s3://<region>.s3.qencode.com/<bucket>/<key>` with `<region>` from `list_buckets`. See `qencode://docs/gotchas` §6b.
+   **How to fix:** copy `{destination_prefix}/{new filename or folder}` from `list_buckets`. Do not copy a listed object's `destination_url` as dest. See `qencode://docs/gotchas` §6b.
 
 > If you hit error 19, check `stream[]` (HLS/DASH), the `destination.url` trailing slash, and the Media Storage URL shape first — those are the usual culprits. Do **not** treat error 19 as a backend outage until you have compared the payload to the matching recipe.
 
@@ -161,7 +161,7 @@ The `error` field at this level is a 0/1 boolean (not a code). Inspect `error_de
 - Source URL is private (S3 bucket policy, presigned URL expired, password-protected HTTP).
 - DNS / TLS issues on the customer's hosting.
 - HTTP 4xx/5xx from the source server.
-**How to fix:** verify the source URL is reachable from a clean network (`curl -I <url>`). For S3, use embedded credentials (`s3://KEY:SECRET@bucket/path`) or a presigned URL with a long expiry. For TUS uploads, ensure the upload completed successfully before submitting the job.
+**How to fix:** verify the source URL is reachable from a clean network (`curl -I <url>`). For a private external bucket, ask the user for a presigned GET URL with a long expiry, or to copy the file into Media Storage (`download_url_to_bucket` for a public URL). Do not use or ask for embedded credentials (`s3://KEY:SECRET@…`) — this connector rejects them. For TUS uploads, ensure the upload completed successfully before submitting the job.
 
 ### Source format unsupported / corrupt
 **Symptoms:** error_description mentions "decode", "demux", "invalid input", "unsupported codec", "no streams".
@@ -171,11 +171,10 @@ The `error` field at this level is a 0/1 boolean (not a code). Inspect `error_de
 ### Destination upload failed
 **Symptoms:** error_description mentions "upload", "destination", "S3", "permission denied", "403".
 **Likely causes:**
-- Wrong `key`/`secret` on the destination object.
-- Bucket doesn't exist or the IAM/key lacks `s3:PutObject`.
-- `permissions` value rejected by the target provider (see `qencode://docs/storage` — Qencode S3 and Cloudflare R2 don't accept `permissions`).
+- Media Storage bucket in the other region (`us-west` copied from a recipe instead of the bucket's `destination_prefix`) — shows as `No such bucket`.
+- `permissions` or `storage_class` sent to Qencode S3 (unsupported there).
 - Path conflicts (HLS output where `url` points to a file instead of a folder).
-**How to fix:** check `qencode://docs/storage` for the per-provider compatibility matrix. Use `aws s3 cp` (or equivalent) with the same credentials to verify the destination is writable.
+**How to fix:** copy `{destination_prefix}/{new filename or folder}` from `list_buckets` and drop `permissions` / `storage_class`; see `qencode://docs/storage`. This connector writes only to Media Storage, so a job for an external bucket (AWS, R2, Azure, FTP) is rejected before submit and never reaches this stage.
 
 ### Out of disk / memory
 **Symptoms:** error_description mentions "no space", "out of memory", "killed".

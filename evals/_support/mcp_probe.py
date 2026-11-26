@@ -18,7 +18,6 @@ from tests._support.mcp_http import (
 QENCODE_TOOLS = frozenset(
     {
         "get_job_status",
-        "wait_for_job",
         "transcode_video",
         "start_encode2_raw",
         "search_qencode_docs",

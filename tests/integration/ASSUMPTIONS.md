@@ -22,7 +22,7 @@ Jobs **without** `destination` land in Qencode temp storage (~24h TTL). Returned
 
 ## Portal derive contract
 
-- `user_sub` must be `user_<activation_code>` (portal `users.activation_code`).
+- `user_sub` must be `user_<id>` (the `user_` prefix is required).
 - RS JWT: ES256, `iss=MCP_RESOURCE_URL`, `aud=portal derive URL`, `purpose=derive_session_token`, `mcp_user_sub` matches body `user_sub`.
 - Portal caches JWKS ~5 min after key rotation.
 

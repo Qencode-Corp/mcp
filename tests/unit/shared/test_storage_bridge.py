@@ -179,6 +179,8 @@ async def test_derive_storage_access_read_timeout_is_readable() -> None:
 
     message = str(exc.value)
     assert message, "BridgeError message must be non-empty"
-    assert url in message
     assert "ReadTimeout" in message
-    assert re.search(r"after \d+\.\d+s", message)
+    # QCD-5490: no portal URL in the client-facing text; it lives on ``detail``.
+    assert url not in message
+    assert url in exc.value.detail
+    assert re.search(r"after \d+\.\d+s", exc.value.detail)

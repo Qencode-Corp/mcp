@@ -35,6 +35,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .storage import pinned_transport
+
 MAX_RESULT_BYTES: int = 5 * 1024 * 1024
 """Hard ceiling on bytes read from one result file (5 MiB).
 
@@ -154,7 +156,7 @@ async def fetch_result_bytes(
     truncated = False
 
     async with httpx.AsyncClient(
-        timeout=_FETCH_TIMEOUT, follow_redirects=False
+        timeout=_FETCH_TIMEOUT, follow_redirects=False, transport=pinned_transport()
     ) as http, http.stream("GET", url) as resp:
         if resp.is_redirect:
             raise ValueError(

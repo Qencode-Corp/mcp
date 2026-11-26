@@ -76,14 +76,21 @@ async def test_invalid_user_sub_returns_explicit_error(l3_config: L3Config) -> N
     still passed because it only checked that *something* failed).
     Tighten this so a future regression in portal-qa JWT validation
     can't hide behind this case.
+
+    A restricted CI signing key returns 403 "CI key is not allowed" for
+    other tenants before the user_sub format is checked. That case is
+    accepted only with that exact text.
     """
     bridge._session_cache.clear()
     bogus = "l3-definitely-not-a-real-user-zzzzz"
     with pytest.raises(RuntimeError) as exc_info:
         await bridge.derive_session_token(bogus, l3_config.project_id)
 
-    msg = str(exc_info.value)
-    assert "derive-session-token failed" in msg, msg
+    # The portal body lives on ``detail`` (QCD-5490); ``str()`` is client-safe.
+    assert "derive-session-token failed" in str(exc_info.value), str(exc_info.value)
+    msg = exc_info.value.detail
+    if "failed: 403 " in msg and "CI key is not allowed" in msg:
+        return
     assert "400" in msg, (
         f"expected portal to reject malformed user_sub with 400, got: {msg}. "
         "If this is 401 'alg not allowed', portal-qa's JWT validation is "

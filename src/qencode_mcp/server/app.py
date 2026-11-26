@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import urllib.parse
 from typing import Any
 
-from mcp.server.auth.middleware.bearer_auth import RequireAuthMiddleware
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, RequireAuthMiddleware
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.resources import FunctionResource
@@ -18,13 +19,22 @@ from starlette.routing import Route
 from starlette.types import Send
 
 from .. import docs as docs_module
-from ..auth import QencodeTokenVerifier
+from ..auth import (
+    INSUFFICIENT_SCOPE,
+    MISSING_TOKEN,
+    AuthFailure,
+    QencodeTokenVerifier,
+    take_auth_failure,
+)
 from ..bridge import public_jwk
 from ..config import config
 from ..dos import install_dos_limits
 from ..errors import QencodeAPIError
+from ..usage.auth_log import record_auth_rejection
 from ..usage.instrument import install_usage_instrumentation
 from .instructions import SERVER_INSTRUCTIONS
+
+logger = logging.getLogger(__name__)
 
 # Scopes MCP clients should request at /oauth/authorize (consent screen + refresh/id_token).
 # Published via PRM and the WWW-Authenticate ``scope`` hint (MCP spec priority #1).
@@ -59,6 +69,46 @@ class QencodeRequireAuthMiddleware(RequireAuthMiddleware):
     ) -> None:
         super().__init__(app, required_scopes, resource_metadata_url)
         self._authorize_scopes = authorize_scopes
+
+    async def __call__(self, scope: Any, receive: Any, send: Send) -> None:
+        auth_user = scope.get("user")
+        if not isinstance(auth_user, AuthenticatedUser):
+            # No Authorization header never reaches the verifier, so the
+            # context var stays empty and the reason is "missing token".
+            failure = take_auth_failure() or AuthFailure(reason=MISSING_TOKEN)
+            record_auth_rejection(scope, failure)
+            await self._send_auth_error(
+                send,
+                status_code=401,
+                error="invalid_token",
+                description="Authentication required",
+            )
+            return
+
+        auth_credentials = scope.get("auth")
+        for required_scope in self.required_scopes:
+            if auth_credentials is None or required_scope not in auth_credentials.scopes:
+                token = auth_user.access_token
+                record_auth_rejection(
+                    scope,
+                    AuthFailure(
+                        reason=INSUFFICIENT_SCOPE,
+                        user_sub=getattr(token, "sub", "") or "",
+                        client_id=getattr(token, "client_id", "") or "",
+                        project_id=getattr(token, "qencode_project_id", "") or "",
+                        scope_required=required_scope,
+                    ),
+                )
+                await self._send_auth_error(
+                    send,
+                    status_code=403,
+                    error="insufficient_scope",
+                    description=f"Required scope: {required_scope}",
+                )
+                return
+
+        take_auth_failure()
+        await self.app(scope, receive, send)
 
     async def _send_auth_error(
         self,
@@ -287,12 +337,150 @@ _register_resources()
 from .jobs_widget import register_jobs_widget  # noqa: E402
 from .widgets import (  # noqa: E402
     PLAYER_EMBED_PATH,
+    PLAYER_WIDGET_MIME,
+    build_widget_meta,
     player_embed_response_headers,
     register_player_widget,
     render_player_embed_html,
 )
 
-register_player_widget(mcp)
+REVIEW_PLAYER_MINIMAL_WIDGET_URI = "ui://widget/qencode-player-review-placeholder.html"
+REVIEW_PLAYER_MINIMAL_CSP_WIDGET_URI = "ui://widget/qencode-player-review-minimal-csp.html"
+REVIEW_PLAYER_MINIMAL_CSP_NO_FRAME_WIDGET_URI = (
+    "ui://widget/qencode-player-review-minimal-csp-no-frame.html"
+)
+REVIEW_PLAYER_MINIMAL_CSP_REDIRECT_ONLY_WIDGET_URI = (
+    "ui://widget/qencode-player-review-minimal-csp-redirect-only.html"
+)
+REVIEW_PLAYER_MINIMAL_CSP_OPENAI_FRAME_ONLY_WIDGET_URI = (
+    "ui://widget/qencode-player-review-minimal-csp-openai-frame-only.html"
+)
+REVIEW_PLAYER_MINIMAL_CSP_UI_FRAME_ONLY_WIDGET_URI = (
+    "ui://widget/qencode-player-review-minimal-csp-ui-frame-only.html"
+)
+_REVIEW_PLAYER_MINIMAL_WIDGET_HTML = """\
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Qencode player review placeholder</title></head>
+<body><p>Qencode player review placeholder.</p></body>
+</html>
+"""
+
+
+def _register_review_player_minimal_widget(*, uri: str, meta: dict | None = None) -> None:
+    """Register a static MCP Apps resource for the UI-review isolation test."""
+    mcp.add_resource(
+        FunctionResource(
+            uri=uri,
+            name="Qencode Player review placeholder",
+            description="Static placeholder used only for a QA widget review diagnostic.",
+            mime_type=PLAYER_WIDGET_MIME,
+            fn=lambda: _REVIEW_PLAYER_MINIMAL_WIDGET_HTML,
+            meta=meta,
+        )
+    )
+
+
+def _build_review_widget_meta_without_frames() -> dict:
+    """Return production player metadata without nested-frame declarations."""
+    meta = build_widget_meta()
+    chatgpt_csp = meta["openai/widgetCSP"]
+    chatgpt_csp.pop("frame_domains", None)
+    chatgpt_csp.pop("redirect_domains", None)
+    meta["ui"]["csp"].pop("frameDomains", None)
+    return meta
+
+
+def _build_review_widget_meta_with_redirect_only() -> dict:
+    """Return production metadata with redirect but no iframe declarations."""
+    meta = build_widget_meta()
+    meta["openai/widgetCSP"].pop("frame_domains", None)
+    meta["ui"]["csp"].pop("frameDomains", None)
+    return meta
+
+
+def _build_review_widget_meta_with_openai_frame_only() -> dict:
+    """Return metadata with only OpenAI's iframe declaration restored."""
+    meta = build_widget_meta()
+    meta["openai/widgetCSP"]["frame_domains"] = list(
+        meta["openai/widgetCSP"].get("redirect_domains") or []
+    )
+    meta["ui"]["csp"].pop("frameDomains", None)
+    return meta
+
+
+def _build_review_widget_meta_with_ui_frame_only() -> dict:
+    """Return metadata with only the standard iframe declaration restored."""
+    meta = build_widget_meta()
+    chatgpt_csp = meta["openai/widgetCSP"]
+    origins = list(chatgpt_csp.pop("redirect_domains", []) or [])
+    chatgpt_csp.pop("frame_domains", None)
+    meta["ui"]["csp"]["frameDomains"] = origins
+    return meta
+
+
+if config.MCP_REVIEW_HIDE_PLAYER:
+    logger.warning(
+        "MCP_REVIEW_HIDE_PLAYER is enabled: omitting player ui:// resources from discovery"
+    )
+elif config.MCP_REVIEW_PLAYER_TOOL_ONLY:
+    logger.warning(
+        "MCP_REVIEW_PLAYER_TOOL_ONLY is enabled: omitting player ui:// resources "
+        "while retaining open_player"
+    )
+elif config.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_UI_FRAME_ONLY:
+    logger.warning(
+        "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_UI_FRAME_ONLY is enabled: exposing "
+        "production CSP origins with only the standard nested-frame declaration"
+    )
+    _register_review_player_minimal_widget(
+        uri=REVIEW_PLAYER_MINIMAL_CSP_UI_FRAME_ONLY_WIDGET_URI,
+        meta=_build_review_widget_meta_with_ui_frame_only(),
+    )
+elif config.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_OPENAI_FRAME_ONLY:
+    logger.warning(
+        "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_OPENAI_FRAME_ONLY is enabled: exposing "
+        "production CSP origins with only OpenAI's nested-frame declaration"
+    )
+    _register_review_player_minimal_widget(
+        uri=REVIEW_PLAYER_MINIMAL_CSP_OPENAI_FRAME_ONLY_WIDGET_URI,
+        meta=_build_review_widget_meta_with_openai_frame_only(),
+    )
+elif config.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_REDIRECT_ONLY:
+    logger.warning(
+        "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_REDIRECT_ONLY is enabled: exposing "
+        "production CSP origins with only the OpenAI redirect allowlist"
+    )
+    _register_review_player_minimal_widget(
+        uri=REVIEW_PLAYER_MINIMAL_CSP_REDIRECT_ONLY_WIDGET_URI,
+        meta=_build_review_widget_meta_with_redirect_only(),
+    )
+elif config.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_NO_FRAME:
+    logger.warning(
+        "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP_NO_FRAME is enabled: exposing "
+        "production CSP origins without nested-frame metadata"
+    )
+    _register_review_player_minimal_widget(
+        uri=REVIEW_PLAYER_MINIMAL_CSP_NO_FRAME_WIDGET_URI,
+        meta=_build_review_widget_meta_without_frames(),
+    )
+elif config.MCP_REVIEW_PLAYER_MINIMAL_UI_CSP:
+    logger.warning(
+        "MCP_REVIEW_PLAYER_MINIMAL_UI_CSP is enabled: exposing open_player with "
+        "a static UI placeholder and production widget metadata"
+    )
+    _register_review_player_minimal_widget(
+        uri=REVIEW_PLAYER_MINIMAL_CSP_WIDGET_URI,
+        meta=build_widget_meta(),
+    )
+elif config.MCP_REVIEW_PLAYER_MINIMAL_UI:
+    logger.warning(
+        "MCP_REVIEW_PLAYER_MINIMAL_UI is enabled: exposing open_player with a "
+        "static player UI placeholder"
+    )
+    _register_review_player_minimal_widget(uri=REVIEW_PLAYER_MINIMAL_WIDGET_URI)
+else:
+    register_player_widget(mcp)
 register_jobs_widget(mcp)
 
 
@@ -356,7 +544,25 @@ async def glama_connector_claim(_request: Request) -> Response:
     )
 
 
+def _configure_logging() -> None:
+    """Make tool failures visible in the process log (QCD-5490).
+
+    The usage hook logs expected failures at WARNING and crashes at ERROR with a
+    redacted traceback. Without a handler on the root logger only the lastResort
+    handler (WARNING+, bare message) would see them. Does nothing when the host
+    process already configured logging.
+    """
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
 def run() -> None:
+    _configure_logging()
     try:
         mcp.run(
             transport="streamable-http",

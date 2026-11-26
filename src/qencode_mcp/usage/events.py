@@ -51,6 +51,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..errors import (
     AuthContextError,
     BridgeError,
+    LivestreamError,
     QencodeAPIError,
     ScopeError,
     StorageError,
@@ -64,6 +65,9 @@ class Outcome(str, Enum):
     OK = "ok"
     TOOL_ERROR = "tool_error"
     EXCEPTION = "exception"
+    # Bearer refused at the door. Not a tool failure and not a success, so
+    # error-rate queries that list tool_error and exception leave it out.
+    REFUSED = "refused"
 
 
 class ErrorCategory(str, Enum):
@@ -80,6 +84,7 @@ class ErrorCategory(str, Enum):
     AUTH = "auth"  # missing/incomplete authenticated user context
     BRIDGE = "bridge"  # portal derive-session-token failure
     STORAGE = "storage"  # Media Storage portal op returned a non-200 (StorageError)
+    LIVE = "live"  # live-streaming portal op returned a non-200 (LivestreamError)
     QENCODE_API = "qencode_api"  # non-zero code from the Qencode API
     UNEXPECTED = "unexpected"  # anything not deliberately raised → a bug
 
@@ -119,6 +124,8 @@ def classify_exception(
         # Handled Media Storage failure; the portal code (e.g. bucket_not_found)
         # is the low-cardinality error_detail.
         return Outcome.TOOL_ERROR, ErrorCategory.STORAGE, 0, original.code
+    if isinstance(original, LivestreamError):
+        return Outcome.TOOL_ERROR, ErrorCategory.LIVE, 0, original.code
     if isinstance(original, AuthContextError):
         return Outcome.TOOL_ERROR, ErrorCategory.AUTH, 0, ""
 
@@ -183,7 +190,8 @@ class UsageEvent:
     outcome: str = Outcome.OK.value
     error_category: str = ErrorCategory.NONE.value
     # Fine-grained sub-label under error_category (QCD-4529); "" on success or
-    # when no precise label applies.
+    # when no precise label applies. On an ``ok`` row it labels an agent
+    # mistake the tool returned as a normal result (QCD-5238).
     error_detail: str = ""
     qencode_error: int = 0
     duration_ms: int = 0

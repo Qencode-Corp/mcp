@@ -52,6 +52,38 @@ async def test_invalid_args_rejected_by_input_schema(mcp_client) -> None:
     assert _is_invalid_params(message), message
 
 
+async def test_object_payload_is_a_normal_result_not_a_tool_error(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # A JSON object used to fail input validation (isError) before the tool
+    # ran. The call must succeed and tell the agent to retry with a string,
+    # without creating a job.
+    fake = FakeQencode()
+    fake.register_respx(respx_router, test_config["qencode_api_base"])
+    await handshake(mcp_client)
+    response = await _call(
+        mcp_client,
+        "start_encode2_raw",
+        {
+            "query": {
+                "source": "https://example.com/in.mp4",
+                "encoder_version": 2,
+                "format": [{"output": "mp4"}],
+            },
+            "payload": {"test": "v1-baseline"},
+        },
+        request_id=81,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert "string" in structured.get("error", ""), structured
+    assert "task_token" not in structured
+    assert fake.calls == []
+
+
 async def test_tool_execution_failure_is_error(
     mcp_client,
     respx_router,
@@ -97,7 +129,9 @@ async def test_open_player_falls_back_to_shared_license_key(
     mcp_client,
     respx_router,
     test_config: dict[str, str],
+    monkeypatch,
 ) -> None:
+    monkeypatch.setattr(config, "QENCODE_PLAYER_LICENSE_KEY", "shared-test-key")
     # A portal that mints no per-user key must not leave the widget dead: the
     # tool falls back to the shared public site-key so playback still works.
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -121,7 +155,7 @@ async def test_open_player_falls_back_to_shared_license_key(
     result = single_jsonrpc_message(response)["result"]
     assert result.get("isError") is not True, result
     structured = result.get("structuredContent") or {}
-    assert structured.get("license_key") == config.QENCODE_PLAYER_LICENSE_KEY, structured
+    assert structured.get("license_key") == "shared-test-key", structured
 
 
 async def test_open_player_rejects_external_url_on_strict_client(
@@ -139,17 +173,19 @@ async def test_open_player_rejects_external_url_on_strict_client(
         {"source_url": "https://repo.jellyfin.org/test/clip.mp4"},
         request_id=78,
     )
-    message = single_jsonrpc_message(response)
-    assert_tool_execution_error(message, text_contains="Qencode storage")
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("license_key") is None, structured
+    assert "only play videos hosted on Qencode" in (structured.get("client_note") or "")
 
 
-async def test_open_player_allows_external_url_on_chatgpt(
+async def test_open_player_rejects_external_url_on_chatgpt(
     mcp_client,
     respx_router,
     test_config: dict[str, str],
 ) -> None:
-    # ChatGPT renders the permissive (`https://*`) CSP, so any https origin
-    # plays — the host gate must let an external URL through.
+    # ChatGPT's widget CSP and server-side gate are both Qencode-only.
     await handshake(
         mcp_client,
         client_info={"name": "openai-chatgpt", "version": "1"},
@@ -164,17 +200,60 @@ async def test_open_player_allows_external_url_on_chatgpt(
     result = single_jsonrpc_message(response)["result"]
     assert result.get("isError") is not True, result
     structured = result.get("structuredContent") or {}
-    assert structured.get("source_url") == "https://repo.jellyfin.org/test/clip.mp4", structured
-    assert structured.get("prefer_nested_embed") is False, structured
+    assert structured.get("license_key") is None, structured
+    assert "only play videos hosted on Qencode" in (structured.get("client_note") or "")
 
 
-async def test_open_player_routes_public_hls_through_the_nested_embed_on_chatgpt(
+async def test_open_player_rejects_external_poster_url(
     mcp_client,
     respx_router,
     test_config: dict[str, str],
 ) -> None:
-    # ChatGPT cannot receive ``blob:`` in openai/widgetCSP, so MSE must be
-    # decided server-side and mounted in the nested embed.
+    await handshake(mcp_client)
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {
+            "source_url": "https://cdn.qencode.com/out/master.mp4",
+            "poster_url": "https://repo.jellyfin.org/test/poster.jpg",
+        },
+        request_id=80,
+    )
+    assert_tool_execution_error(single_jsonrpc_message(response), text_contains="poster_url")
+
+
+async def test_open_player_accepts_media_storage_cdn_url(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    await handshake(mcp_client)
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {
+            "source_url": (
+                "https://my-videos.media-storage.us-west.qencode.com/raw/master.mp4"
+            ),
+        },
+        request_id=80,
+    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("source_url", "").startswith(
+        "https://my-videos.media-storage.us-west.qencode.com/"
+    )
+
+
+async def test_open_player_rejects_hls_on_chatgpt_without_a_widget(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    # ChatGPT cannot play HLS in-widget, and framing the embed fails review.
+    # The host still mounts the card, so return a note it can show instead of
+    # an error that leaves an empty "no tool result" shell.
     await handshake(
         mcp_client,
         client_info={"name": "openai-chatgpt", "version": "1"},
@@ -191,7 +270,10 @@ async def test_open_player_routes_public_hls_through_the_nested_embed_on_chatgpt
     )
     result = single_jsonrpc_message(response)["result"]
     assert result.get("isError") is not True, result
-    assert (result.get("structuredContent") or {}).get("prefer_nested_embed") is True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("license_key") is None, structured
+    assert structured.get("prefer_nested_embed") is False, structured
+    assert "can't play in this chat" in (structured.get("client_note") or ""), structured
 
 
 async def test_open_player_plays_public_dash_in_widget_on_claude(
@@ -239,9 +321,79 @@ async def test_open_player_rejects_a_presigned_manifest(
         },
         request_id=82,
     )
-    assert_tool_execution_error(
-        single_jsonrpc_message(response), text_contains="PRESIGNED manifest"
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("license_key") is None, structured
+    assert "PRESIGNED manifest" in (structured.get("client_note") or ""), structured
+
+
+async def _open_player_structured(mcp_client, url: str, request_id: int) -> dict:
+    await handshake(mcp_client, client_info={"name": "claude-ai", "version": "1"})
+    response = await _call(
+        mcp_client,
+        "open_player",
+        {"source_url": url, "source_type": "video/mp4"},
+        request_id=request_id,
     )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    return result.get("structuredContent") or {}
+
+
+async def test_open_player_shows_a_card_for_an_expired_presign(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    """QCD-4775: an expired signature (401, no CORS) gets the card, not Error 4."""
+    url = (
+        "https://us-west.s3-qa.qencode.com/bucket/clip.mp4"
+        "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef"
+    )
+    respx_router.get(url).mock(return_value=httpx.Response(401))
+    structured = await _open_player_structured(mcp_client, url, 84)
+    assert structured.get("license_key") is None, structured
+    assert structured.get("prefer_nested_embed") is False, structured
+    assert (structured.get("client_note") or "").startswith("The link has expired."), structured
+
+
+async def test_open_player_shows_a_card_for_deleted_temp_storage(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    url = "https://storage-nyc3.qencode.com/tok/mp4/1-0/out.mp4"
+    respx_router.get(url).mock(return_value=httpx.Response(403))
+    structured = await _open_player_structured(mcp_client, url, 85)
+    assert structured.get("license_key") is None, structured
+    assert (structured.get("client_note") or "").startswith(
+        "This temporary file is no longer available."
+    ), structured
+
+
+async def test_open_player_leaves_a_live_qencode_file_playable(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    url = "https://cdn.qencode.com/out/live.mp4"
+    respx_router.get(url).mock(return_value=httpx.Response(206))
+    structured = await _open_player_structured(mcp_client, url, 86)
+    assert structured.get("license_key"), structured
+    assert not structured.get("client_note"), structured
+
+
+async def test_open_player_plays_when_the_probe_cannot_connect(
+    mcp_client,
+    respx_router,
+    test_config: dict[str, str],
+) -> None:
+    """A flaky host must never block a working video: probe errors mean play."""
+    url = "https://cdn.qencode.com/out/flaky.mp4"
+    respx_router.get(url).mock(side_effect=httpx.ConnectTimeout("slow"))
+    structured = await _open_player_structured(mcp_client, url, 87)
+    assert structured.get("license_key"), structured
 
 
 async def test_open_player_rejects_quicktime_mov(
@@ -260,9 +412,11 @@ async def test_open_player_rejects_quicktime_mov(
         },
         request_id=83,
     )
-    assert_tool_execution_error(
-        single_jsonrpc_message(response), text_contains="QuickTime / .mov"
-    )
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("license_key") is None, structured
+    assert "QuickTime / .mov" in (structured.get("client_note") or ""), structured
 
 
 async def test_open_player_notes_collapsed_widget_on_cursor(

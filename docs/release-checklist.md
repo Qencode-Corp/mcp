@@ -105,7 +105,7 @@ in pytest, broken in actual Claude" regressions BEFORE users see them.
   - [ ] **Initialize / discovery.** Open Claude Desktop, attach the
         local MCP. Verify in the MCP inspector / tools menu:
     - At least one tool is listed (`transcode_video`, `get_job_status`,
-      `wait_for_job`, `start_encode2_raw`, `search_qencode_docs`,
+      `list_jobs`, `start_encode2_raw`, `search_qencode_docs`,
       `fetch_qencode_doc`).
     - At least one prompt is listed (the slash menu shows ≥1 entry
       with a non-empty description).
@@ -139,14 +139,18 @@ in pytest, broken in actual Claude" regressions BEFORE users see them.
 * **How:**
   1. Decide the bump per `README.md` §"Versioning policy" (Major /
      Minor / Patch).
-  2. Update `pyproject.toml` `[project].version`.
+  2. Update the connector version together in `pyproject.toml`
+     `[project].version`, `src/qencode_mcp/__init__.py` (`__version__`),
+     `server.json`, and `.grok-plugin/plugin.json`.
   3. Add the version + date to `CHANGELOG.md` (create if missing) with:
      * What changed at the tool / prompt / resource surface.
      * Which snapshots were regenerated.
      * Any breaking-change migration notes.
   4. Tag in git: `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
-* **Pass criterion:** version bumped consistently in `pyproject.toml`,
-  `CHANGELOG.md`, and git tag.
+* **Pass criterion:** the same version in `pyproject.toml`,
+  `__version__`, `server.json`, `.grok-plugin/plugin.json`,
+  `CHANGELOG.md`, and the git tag. Policy:
+  `README.md` §"Versioning policy".
 * **If red:** never release with a version mismatch.
 
 ---

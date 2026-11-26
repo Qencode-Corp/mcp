@@ -31,4 +31,4 @@ tags:
 
 notes: |
   User wants to watch until terminal — list_jobs (card auto-refreshes), not a
-  one-shot get_job_status loop and not the deprecated wait_for_job tombstone.
+  one-shot get_job_status loop and not the removed wait_for_job tool.

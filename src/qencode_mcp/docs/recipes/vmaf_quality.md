@@ -106,4 +106,4 @@ See also: `qencode://docs/best-practices` (§1 — encoder_version 1 exception) 
 
 - **`encoder_version: 1` is required** for VMAF jobs — do not use 2.
 - `destination.url` is a **file path**, not a folder (unlike STT or thumbnails).
-- Both `source` and `distorted` must be reachable URLs Qencode can fetch.
+- Both `source` and `distorted` must be reachable URLs Qencode can fetch. For Media Storage objects copy `cdn_url` (public) or `destination_url` (private) for **both**.

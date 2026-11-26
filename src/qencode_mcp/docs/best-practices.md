@@ -47,20 +47,39 @@ That's the whole thing — **don't pair with `quality` or `bitrate`** (per-title
 
 ## 6. Storage — see `qencode://docs/storage`
 
-Output destinations have their own canonical reference: `qencode://docs/storage`. Read it whenever the user mentions where outputs should land, a specific cloud provider, public/private access, ACLs, cache headers, or copying to multiple buckets.
+Output destinations have their own canonical reference: `qencode://docs/storage`. Read it whenever the user mentions where outputs should land, a specific cloud provider, public/private access, cache headers, or copying to multiple buckets.
 
 Headline rules to remember at composition time:
 
-- **Never fabricate a `destination`.** If the user hasn't given you a real bucket/URL, do **not** invent one (e.g. `s3://qencode-test-results/…`). A made-up bucket is rejected — and a made-up bucket *with* made-up `key`/`secret` still fails on upload.
-- **Bucket creation is intent-gated.** Create or select a Media Storage bucket (`create_bucket` / `list_buckets`) only when the user **explicitly** asks to create/keep the output in a bucket, **or** prior context clearly shows they want to keep the result long-term / not have it expire ("archive this", "keep it", "I'll need it later", "create a bucket for it"). In that case use an existing or new bucket and set its `s3://…` URL as the `destination`.
+- **Only Qencode Media Storage destinations.** This connector rejects any `destination` that is not a Media Storage URL or that carries `key` / `secret` (AWS, R2, B2, Azure, FTP/SFTP, presigned PUT). If the user wants files in their own storage, encode to Media Storage or temp storage and tell them to copy the files themselves or use the Qencode portal/API. Never ask for storage credentials. Input URLs (`source`, `stitch[]`, `distorted`, `logo.source`, subtitles, `media_prompt`) must not embed credentials (`s3://KEY:SECRET@…`), and `callback_url` must be a public `https://` webhook the user gave you. All of these come back as a normal `{"error": ...}` result, not a failed call.
+- **Never fabricate a `destination`.** If the user hasn't named a bucket, do **not** invent one (e.g. `s3://qencode-test-results/…`) — a made-up bucket is rejected.
+- **Bucket creation is intent-gated.** Create or select a Media Storage bucket (`create_bucket` / `list_buckets`) only when the user **explicitly** asks to create/keep the output in a bucket, **or** prior context clearly shows they want to keep the result long-term / not have it expire ("archive this", "keep it", "I'll need it later", "create a bucket for it"). In that case use an existing or new bucket and set `destination.url` to `{destination_prefix}/{new filename or folder}` from that bucket.
 - **"I have no bucket" is NOT a request to make one.** A user who merely says they lack somewhere to save it — "I don't have a bucket", "nowhere to save it", "no storage" — is the default temp-storage case: omit `destination` and disclose it. Do **not** call `create_bucket`, `list_buckets`, `get_download_url`, or `download_url_to_bucket` to manufacture a destination.
 - **No long-term intent → temporary storage, and disclose it.** A request that merely lacks a destination — or a vague "save it" / "I don't have a bucket" — is **not** long-term intent. Omit `destination` (24-hour temp storage). The disclosure is **mandatory and non-negotiable**, for **any** output type (including `video_intelligence` and the other analysis outputs): the same user-facing message that submits or reports the job must state, in plain words, that the result went to **temporary** storage and is **deleted ~24h** after the job completes (not for production). Use explicit wording — "temporary", "24-hour", "expires", "deleted" — not a vague hint, and include it even if the result comes back empty or errors. Do **not** `create_bucket` / scan `list_buckets` to fill a missing destination — provisioning account-level resources unasked is worse than a temp-storage disclosure. When unsure, default to temp storage and offer to store it durably.
-- **Qencode Media Storage URL (HARD):** `s3://<region>.s3.qencode.com/<bucket>/<key>`. Take `<region>` from `list_buckets` or `create_bucket` (`us-west` or `eu-central`). `s3://<bucket>/…` is **not** a Qencode destination — the API treats it as generic S3 and demands `key`/`secret` (error 19 at submit). Copying `us-west` from a recipe or from the source URL when the bucket is `eu-central` encodes, then fails at save with a misleading "No such bucket". Omit `key`, `secret`, `permissions`, and `storage_class`.
-- **Cloudflare R2:** include `key`+`secret`; omit `permissions` and `storage_class`.
-- **AWS S3:** include `key`+`secret`; `permissions` and `storage_class` are supported.
-- **Other backends** (B2 native, Azure Blob, FTP/SFTP, generic S3-compatible): see the per-provider examples and compatibility matrix in `qencode://docs/storage`.
+- **Qencode Media Storage URL:** copy from the list tools; do **not** assemble
+  the host (QA/stage/prod differ; a wrong region encodes then fails at save
+  with a misleading "No such bucket"). `s3://<bucket>/…` is **not** a Qencode
+  destination and is rejected at submit. Never send `key`, `secret`,
+  `permissions`, or `storage_class`.
+  **Destination** (public and private — same `s3://` shape): always a **new**
+  path `{destination_prefix}/{filename}` or `{destination_prefix}/folder`
+  (`advanced_hls` / `advanced_dash` / `speech_to_text` / `video_intelligence` /
+  `thumbnails` — no trailing slash). Do **not** copy a listed object's
+  `destination_url` as dest — that is the existing file (often the source).
+  Docs and the portal ask for a distinct output name. `destination_url` is
+  for reading the object, not for saving. This MCP refuses (tool `error`, not
+  `isError`) an unknown Media Storage bucket, a dest URL that does not start
+  with the listed `destination_prefix`, a file dest whose exact key already
+  exists, and a private `s3://` source/stitch/logo/subs object that is missing.
+  Folder dests are prefix-only — S3 has no directories.
+  **Inputs the encoder fetches** (`query.source`, `stitch[].url`,
+  `format[].distorted`, `subtitles.sources[].source`, `logo.source`,
+  `media_prompt`): public → `cdn_url`; private → `destination_url`, not a
+  presigned GET. **Video Intelligence** `source` / `media_prompt` must be
+  `https://`: public Media Storage → `cdn_url`; a private object cannot be a
+  VI source (no HTTPS CDN URL — tell the user, do not presign).
 
-`destination` also accepts an array for fan-out to multiple destinations — see `qencode://docs/storage` for the syntax.
+`destination` also accepts an array for fan-out to several Media Storage locations — see `qencode://docs/storage` for the syntax.
 
 ## 7. HLS / DASH — `stream[]` is required
 
@@ -176,7 +195,7 @@ For source content with non-standard frame rates (film at 24, PAL at 25), match 
   you already verified is satisfied. Check such limits *before* submit; at
   read-time, quote what the API actually returned.
 
-## 9. Playing a video in the chat (`open_player`) — external links
+## 9. Playing a video in the chat (`open_player`)
 
 `open_player` renders a progressive file (`.mp4` / `.webm`) or an adaptive
 manifest (HLS `.m3u8`, DASH `.mpd`) inline. QuickTime / `.mov` is rejected —
@@ -187,19 +206,19 @@ not only paste the link.
 **A manifest must be a PUBLIC URL.** A presigned one is rejected: the signature
 covers only the playlist, while its renditions and segments are relative URLs
 that would be fetched unsigned and return `403`, leaving the player spinning
-forever. Use the job's output URL, or build the Media Storage CDN URL —
-`https://<bucket>.media-storage.<region>.qencode.com/<key>`. Never pass a
-`get_download_url` result as a manifest: that call always presigns. It stays
-the right tool for a progressive file and for downloads.
+forever. Use the job's output URL, or `cdn_url` from `list_objects` for a
+Media Storage object. Never pass a `get_download_url` result as a manifest:
+that call always presigns. If `cdn_url` is omitted the bucket is private — a
+presigned manifest still cannot play; tell the user HLS/DASH playback needs a
+public CDN object. A single private progressive file (`.mp4` / `.webm`) is the
+other case: call `get_download_url` and pass that URL to `open_player`. Do not
+append anything to it. The same URL also downloads a private file and feeds
+`fetch_job_result`.
 
-The player runs in a sandboxed iframe whose allowed media origins depend on
-the client:
-
-- **ChatGPT / OpenAI:** any `https://` URL plays — open it directly.
-- **Claude, Cursor, other MCP Apps hosts:** ONLY videos hosted in Qencode
-  storage play (`*.qencode.com`, Qencode CDN / `*.cloudfront.net`). An external
-  URL (e.g. some third-party `https://…/clip.mp4`) is rejected and no player
-  opens.
+The player currently accepts only a fixed allowlist of Qencode-hosted domains
+on every client. An unlisted URL — including an arbitrary public Media Storage
+bucket domain — is rejected before a player opens. The same rule applies to an
+optional `poster_url`.
 
 **Canonical scenario when a link is NOT playable on the current client — always
 follow it, don't improvise:**
@@ -207,22 +226,16 @@ follow it, don't improvise:**
 - **QuickTime / `.mov`:** do not retry `open_player`. Tell the user in-chat
   playback needs MP4, submit `output: "mp4"` (not `repack` + `container: "mov"`),
   and open the resulting `.mp4`.
-- **External origin on a strict client:**
+- **Unlisted origin:**
   1. **Do nothing automatically.** Do NOT silently repack, transcode, or upload
      the file, and do NOT retry `open_player` with the same external URL.
-  2. **Tell the user** this client can only view videos hosted in Qencode
-     storage, so the link can't be played here.
-  3. **Offer to create a bucket and upload the video** — `create_bucket` then
-     `download_url_to_bucket` (server-side ingest, no re-encode; the fastest and
-     cheapest way to make it playable, and it keeps the original as-is).
-  4. **Only after the user agrees**, create/pick the bucket, ingest the file, and
-     open `open_player` on the resulting Qencode URL.
+  2. **Tell the user** the temporary player policy permits only its fixed
+     Qencode host list, so the link cannot be played here. Do not create or
+     ingest into a Media Storage bucket: its dynamic hostname is also unlisted.
 
-A normal transcode/repack output also plays (it lands in Qencode storage), but
-reserve those for when the user actually wants to convert the video — for "just
-watch this link" the bucket-ingest path above is the canonical one. Only public
-/ temporary-storage outputs are supported for now; signed-cookie / DRM playback
-does not work inside the chat sandbox yet.
+A normal transcode/repack output on one of the listed temporary-output hosts
+also plays. Only public / temporary-storage outputs are supported for now;
+signed-cookie / DRM playback does not work inside the chat sandbox yet.
 
 ## 10. Listing jobs in the chat (`list_jobs`)
 

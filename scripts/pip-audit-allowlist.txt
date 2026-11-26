@@ -1,0 +1,3 @@
+# Advisories accepted by the CI pip-audit gate (scripts/pip_audit.py).
+# One advisory ID per line (PYSEC-/GHSA-/CVE-). Comments after '#'.
+# Every entry needs a reason and a review date; empty by default.

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -8,9 +9,11 @@ import httpx
 import jwt
 
 from .config import config
-from .errors import BridgeError, StorageError
+from .errors import BridgeError, LivestreamError, StorageError
 from .keys import load_signing_key
 from .secrets_filter import redact_known_secrets
+
+logger = logging.getLogger(__name__)
 
 _KID, _PEM, _JWK = load_signing_key(config.RS_PRIVATE_KEY_PEM)
 
@@ -51,8 +54,11 @@ async def _portal_post(
             return await http.post(url, headers=headers, json=json)
     except httpx.RequestError as exc:
         elapsed = time.monotonic() - started
+        detail = f"{label} request to {url} failed after {elapsed:.1f}s: {type(exc).__name__}"
+        # URL and timing stay server-side; the model gets only the label.
+        logger.warning("bridge transport failure: %s", detail)
         raise BridgeError(
-            f"{label} request to {url} failed after {elapsed:.1f}s: {type(exc).__name__}"
+            f"{label} request failed ({type(exc).__name__})", detail=detail
         ) from exc
 
 
@@ -139,8 +145,13 @@ async def _derive_session(user_sub: str, project_id: str) -> tuple[str, str | No
                     "envvar on QA instances and to check their log at the "
                     "matching timestamp for the exact upstream URL + body."
                 )
+            detail = f"derive-session-token failed: {resp.status_code} {body}{hint}"
+            # Body excerpt and the operational hint stay server-side (QCD-5490);
+            # the model gets the status code only. ``body`` is already redacted.
+            logger.warning("bridge derive failure: %s", detail)
             raise BridgeError(
-                f"derive-session-token failed: {resp.status_code} {body}{hint}"
+                f"derive-session-token failed: portal returned HTTP {resp.status_code}",
+                detail=detail,
             )
         body = resp.json()
         session_token = body["session_token"]
@@ -197,7 +208,7 @@ async def derive_storage_access(
     Unlike ``derive_session_token`` there is no caching: each op is distinct and
     presigned URLs are per-key/method, so every call mints a fresh 60 s JWT and
     POSTs. ``op`` is one of ``list_buckets`` / ``create_bucket`` / ``list_objects``
-    / ``put_object`` / ``get_object``; per-op parameters (bucket, key, name,
+    / ``put_object`` / ``get_object`` / ``exists``; per-op parameters (bucket, key, name,
     region, prefix, continuation_token, expires) ride in ``**params``.
 
     On a non-200 the portal returns a flat envelope
@@ -240,3 +251,102 @@ async def derive_storage_access(
             status=resp.status_code,
         )
     return resp.json()
+
+
+def _mint_livestream_jwt(user_sub: str) -> str:
+    """Mint the per-request ES256 JWT for the live-streaming bridge (QCD-4904).
+
+    ``aud`` is the livestream derive URL and ``purpose`` is
+    ``derive_livestream_access``, so this bearer cannot be replayed against
+    the session or storage endpoints.
+    """
+    now = int(time.time())
+    payload = {
+        "iss": config.RESOURCE_URL,
+        "aud": config.PORTAL_LIVESTREAM_DERIVE_URL,
+        "exp": now + 60,
+        "iat": now,
+        "jti": secrets.token_urlsafe(16),
+        "purpose": "derive_livestream_access",
+        "mcp_user_sub": user_sub,
+        "mcp_instance_id": config.MCP_INSTANCE_ID,
+    }
+    return jwt.encode(payload, _PEM, algorithm="ES256", headers={"kid": _KID})
+
+
+def _livestream_error(op: str, resp: httpx.Response) -> LivestreamError:
+    """Turn a non-200 portal body into a LivestreamError, keeping extra fields."""
+    detail = resp.text[:300]
+    code = ""
+    extra: dict[str, Any] = {}
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        detail = str(data.get("detail") or detail)[:300]
+        code = str(data.get("code") or "")[:100]
+        extra = {k: v for k, v in data.items() if k not in {"error", "detail", "code"}}
+    detail = redact_known_secrets(detail)
+    code = redact_known_secrets(code)
+    suffix = f" [{code}]" if code else ""
+    return LivestreamError(
+        f"livestream {op} failed ({resp.status_code}){suffix}: {detail}",
+        code=code,
+        status=resp.status_code,
+        detail=detail,
+        extra=extra,
+    )
+
+
+async def derive_livestream_access(
+    user_sub: str, project_id: str, op: str, **params: Any
+) -> dict[str, Any]:
+    """Call the portal ``derive-livestream-access`` endpoint for one live op.
+
+    No caching: the portal holds the live API key and the 24-hour bearer.
+    ``op`` is one of the names in the QCD-4904 contract; per-op fields ride in
+    ``**params``. A ``503 live_project_busy`` (another request is still creating
+    the first live project) is retried once.
+
+    Non-200 becomes :class:`~.errors.LivestreamError`. Portal fields other than
+    ``error`` / ``detail`` / ``code`` are kept on ``extra`` (``live_projects``,
+    ``stream_status``).
+    """
+    request_body = {"user_sub": user_sub, "project_id": project_id, "op": op, **params}
+    url = config.PORTAL_LIVESTREAM_DERIVE_URL
+    label = f"derive-livestream-access {op}"
+
+    async def _post() -> httpx.Response:
+        bearer = _mint_livestream_jwt(user_sub)
+        return await _portal_post(
+            url,
+            headers={"Authorization": f"Bearer {bearer}"},
+            json=request_body,
+            label=label,
+        )
+
+    resp = await _post()
+    if resp.status_code == 503:
+        err = _livestream_error(op, resp)
+        if err.code == "live_project_busy":
+            resp = await _post()
+            if resp.status_code == 200:
+                body = resp.json()
+                if not isinstance(body, dict):
+                    raise LivestreamError(
+                        f"livestream {op} failed ({resp.status_code}): response was not an object",
+                        status=resp.status_code,
+                    )
+                return body
+            raise _livestream_error(op, resp)
+        raise err
+    if resp.status_code != 200:
+        raise _livestream_error(op, resp)
+    body = resp.json()
+    if not isinstance(body, dict):
+        raise LivestreamError(
+            f"livestream {op} failed ({resp.status_code}): response was not an object",
+            status=resp.status_code,
+        )
+    return body

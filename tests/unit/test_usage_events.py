@@ -8,6 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from qencode_mcp.errors import (
     AuthContextError,
     BridgeError,
+    LivestreamError,
     QencodeAPIError,
     ScopeError,
     StorageError,
@@ -50,6 +51,10 @@ def test_classify_none_is_ok() -> None:
          Outcome.TOOL_ERROR, ErrorCategory.STORAGE, 0, "bucket_not_found"),
         (StorageError("storage list_buckets failed (502): Bad Gateway"),
          Outcome.TOOL_ERROR, ErrorCategory.STORAGE, 0, ""),
+        (LivestreamError(
+            "livestream start_live_stream failed (406) [live_api_error]: already started",
+            code="live_api_error", status=406, detail="already started",
+        ), Outcome.TOOL_ERROR, ErrorCategory.LIVE, 0, "live_api_error"),
         (ValueError("bad shape"), Outcome.TOOL_ERROR, ErrorCategory.VALIDATION, 0, ""),
         (ValidationError("bad scheme", detail="source_scheme"),
          Outcome.TOOL_ERROR, ErrorCategory.VALIDATION, 0, "source_scheme"),

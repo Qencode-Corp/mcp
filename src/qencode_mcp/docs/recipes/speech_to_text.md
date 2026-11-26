@@ -173,7 +173,7 @@ tool reads it server-side. For an `s3://` URL, call `get_download_url` first.
 
 ## Other storage backends
 
-See **`qencode://docs/storage`** for AWS S3, Cloudflare R2, B2, Azure, FTP/SFTP destination variants.
+This connector writes outputs only to Qencode Media Storage (or 24-hour temp storage). AWS, R2, B2, Azure, FTP/SFTP and presigned destinations are rejected — see **`qencode://docs/storage`**.
 
 ## Schema pointers
 
@@ -189,7 +189,7 @@ See also: `qencode://docs/best-practices` (§1, §6) and `qencode://docs/storage
 
 ## Gotchas
 
-- `destination.url` is a **folder** prefix, **without** a trailing `/` (a trailing slash is rejected at submit — opaque `error 19`; see `qencode://docs/gotchas` §6a), not a file path.
+- `destination.url` is a **folder** prefix, **without** a trailing `/` (a trailing slash is rejected at submit — opaque `error 19`; see `qencode://docs/gotchas` §6a), not a file path. For Media Storage use `{destination_prefix}/folder`, not a listed file's `destination_url`.
 - `translate_languages` is **required-ish**: omit it and you only get source-language outputs (no translations). The schema marks it required only when you want translations; in practice it's omittable.
 - Cost scales with audio duration and number of target languages.
 - For multi-track audio (e.g. dubbed video), STT typically picks the default audio stream. There's no public per-track selector — pre-extract the target track if needed.

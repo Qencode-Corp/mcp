@@ -125,16 +125,15 @@ async def test_list_jobs_notes_collapsed_widget_on_cursor(
     assert "expand" in (structured.get("client_note") or "").lower(), structured
 
 
-async def test_list_jobs_rejects_an_empty_batch(mcp_client) -> None:
+async def test_list_jobs_empty_batch_returns_a_note(mcp_client) -> None:
     await handshake(mcp_client)
     response = await _call(mcp_client, "list_jobs", {"task_tokens": []}, request_id=72)
-    message = single_jsonrpc_message(response)
-    result = message.get("result") or {}
-    assert result.get("isError") is True or "error" in message
-    text = ""
-    if result.get("content"):
-        text = result["content"][0].get("text") or ""
-    assert "task_tokens" in text.lower() or "error" in message
+    result = single_jsonrpc_message(response)["result"]
+    assert result.get("isError") is not True, result
+    structured = result.get("structuredContent") or {}
+    assert structured.get("jobs") == []
+    assert structured.get("job_count") == 0
+    assert "task_tokens" in (structured.get("client_note") or "").lower()
 
 
 async def test_list_jobs_wraps_untrusted_error_text(

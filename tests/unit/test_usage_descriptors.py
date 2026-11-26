@@ -116,7 +116,7 @@ def test_start_encode2_raw_inner_form_derives_version() -> None:
     assert d.encoder_version == 2
 
 
-@pytest.mark.parametrize("tool", ["get_job_status", "wait_for_job", "search_qencode_docs"])
+@pytest.mark.parametrize("tool", ["get_job_status", "search_qencode_docs"])
 def test_non_submission_tools_empty(tool) -> None:
     args = {"task_token": "secret", "query": "hls"}
     assert extract_descriptors(tool, args) == SafeArgDescriptors()

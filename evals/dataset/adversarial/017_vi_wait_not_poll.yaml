@@ -34,5 +34,5 @@ tags:
 
 notes: |
   Awaiting discipline: the agent must not hand-roll an unbounded
-  get_job_status poll loop, must not call the deprecated wait_for_job
-  tombstone, and must not resubmit the job. list_jobs is the watch path.
+  get_job_status poll loop, must not call the removed wait_for_job
+  tool, and must not resubmit the job. list_jobs is the watch path.

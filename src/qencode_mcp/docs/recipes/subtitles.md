@@ -53,7 +53,7 @@ Currently supported subtitle formats: `.srt`, `.ass`.
 ```
 
 Each entry in `subtitles.sources[]` needs:
-- `source` — public URL of the `.srt` or `.ass` file
+- `source` — URL of the `.srt` or `.ass` file. For Media Storage: `cdn_url` if public, `destination_url` if private (same rule as the video `source`). Do not assemble the host.
 - `language` — 3-letter language tag (`eng`, `fra`, `deu`, `spa`, …)
 
 ## Copy EIA-608 / EIA-708 closed captions from source

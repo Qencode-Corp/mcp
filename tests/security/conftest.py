@@ -33,6 +33,8 @@ for the file-level breakdown.
 
 from __future__ import annotations
 
+import pytest
+
 from tests.unit._fakes.qencode import FakeQencode
 
 # Re-export L2 tool-test fixtures so security tests that exercise tool
@@ -48,6 +50,7 @@ from tests.unit.conftest import (  # noqa: F401, E402
     _clear_auth_context,
     _isolate_tool_globals,
     fake_qencode,
+    fake_storage,
     respx_with_fake,
 )
 
@@ -80,3 +83,10 @@ def assert_no_upstream_call(fake: FakeQencode) -> None:
             f"{paths}. Tool validation must reject the input BEFORE "
             "reaching the QencodeClient (see THREAT_MODEL.md §3, boundary B3)."
         )
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests._support import fake_dns
+
+    fake_dns.install(monkeypatch)

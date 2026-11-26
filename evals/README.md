@@ -52,7 +52,7 @@ The MCP backend is selected by profile in `evals/config.yaml`: **`fake`** (defau
 
 ## Jenkins
 
-Job **`mcp_automated_tests`** uses **`Jenkinsfile.manual`** exclusively.
+The CI job uses **`Jenkinsfile.manual`** exclusively.
 
 | Trigger | What |
 | --- | --- |
@@ -60,7 +60,7 @@ Job **`mcp_automated_tests`** uses **`Jenkinsfile.manual`** exclusively.
 | Cron 00:00 daily | `RUN_INTEGRATION=true` — cheap L3 |
 | Cron Fri 23:00 | `RUN_LLM_EVAL_WEEKLY=true` — L4 weekly |
 
-Credentials: `claude-code-oauth-token`, `qencode-mcp-prod-rs-pem` (L3 only).
+Credentials: a Claude Code OAuth token (L4) and an ES256 RS key (L3), both stored as Jenkins credentials.
 
 ## Layout
 

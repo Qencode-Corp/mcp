@@ -57,20 +57,20 @@ card only) uses `navigator.userAgent` / `document.referrer` /
 
 | Host | How we recognise it | Playback CSP | HLS path | Sizing notes |
 | ---- | ------------------- | ------------ | -------- | ------------ |
-| **ChatGPT** | `openai`, `chatgpt` in UA (`openai-mcp/1.0.0`) | Permissive `openai/widgetCSP` (`https://*`) | Nested `/player-embed.html` — sandbox blocks `media-src blob:` | Honors `size-changed`. Aggressive `ui://` cache. Remounts jobs iframe. |
-| **Codex** | `codex` (same OpenAI Apps iframe family) | Same as ChatGPT | Same nested embed | Same CSP constraints as ChatGPT. |
+| **ChatGPT** | `openai`, `chatgpt` in UA (`openai-mcp/1.0.0`) | Fixed exact Qencode-origin `openai/widgetCSP` | MP4/WebM in-widget. HLS/DASH shows a short note instead of a player | Honors `size-changed`. Aggressive `ui://` cache. Remounts jobs iframe. |
+| **Codex** | `codex` (same OpenAI Apps iframe family) | Same as ChatGPT | Same as ChatGPT | Same CSP constraints as ChatGPT. |
 | **Claude** | `Claude-User`, `claude-code/` | Strict `ui.csp` | In-widget MSE (`blob:` granted; `frame-src` blocked) | Ignores `size-changed` in some builds; reads `documentElement` height from a same-origin `blob:` URL ([claude-ai-mcp#69](https://github.com/anthropics/claude-ai-mcp/issues/69)). Holds the iframe hidden until `ui/notifications/initialized`. Rejects a server-supplied `ui.domain`. |
 | **Cursor** | `Cursor/<ver>` UA; in-iframe `cursor/`, `cursor.com`, `vscode-webview` | Strict `ui.csp` (same as Claude) | In-widget MSE | Shrink animation lands 1–2 px short → jobs card pads the **reported** height by 8 px (`SIZE_PAD`), Cursor only. Widgets start **collapsed** in the tool-call block; tools return `client_note` so the agent tells the user to expand it. |
-| **Grok** | `grok` in UA; in-iframe `anc=` / `ref=` `mcp-sandbox.grokusercontent.com` | Permissive (external mp4 plays, no CSP violation) | In-widget MSE (`blob:` works; nested embed not required) | Honors `size-changed` to the pixel. Double-iframe proxy omits `display:block` on the inner frame — see [Grok](#grok-sandbox-proxy-qcd-4790). Host is otherwise known-buggy ([ext-apps#750](https://github.com/modelcontextprotocol/ext-apps/issues/750)). |
-| **Unknown** | anything else | Treated as **strict** | In-widget | Safer default: an unrecognized-but-permissive host gets a clear rejection on an external URL instead of a silent black player. To characterise a new host, open an external mp4, read the player's status line, and add the identity substring to `_PERMISSIVE_PLAYER_CSP_CLIENTS` / `_CLIENTS_NEEDING_NESTED_MSE_EMBED`. |
+| **Grok** | `grok` in UA; in-iframe `anc=` / `ref=` `mcp-sandbox.grokusercontent.com` | Fixed exact Qencode-origin list (enforced by server gate) | In-widget MSE (`blob:` works; nested embed not required) | Honors `size-changed` to the pixel. Double-iframe proxy omits `display:block` on the inner frame — see [Grok](#grok-sandbox-proxy-qcd-4790). Host is otherwise known-buggy ([ext-apps#750](https://github.com/modelcontextprotocol/ext-apps/issues/750)). |
+| **Unknown** | anything else | Fixed exact Qencode-origin list | In-widget | All unlisted URLs are rejected before the widget is rendered. |
 
 Claude and ChatGPT enforce **opposite** CSP constraints. A fix for one has
 repeatedly broken the other. After any player / CSP / embed change, test HLS
 **and** MP4 on **both**.
 
-Grok is permissive like ChatGPT for *origins*, but like Claude for *HLS*:
-`blob:` works in-widget, so `prefer_nested_embed` stays off. Putting Grok on
-the nested-embed list would break HLS the same way it did on Claude.
+Grok is like Claude for *HLS*: `blob:` works in-widget, so
+`prefer_nested_embed` stays off. Putting Grok on the nested-embed list would
+break HLS the same way it did on Claude.
 
 ---
 
@@ -86,25 +86,36 @@ sandbox; Claude/Cursor read `ui.csp`.
   **424s the whole connector** — every tool dies, not just the player
   ([openai-apps-sdk-examples#109](https://github.com/openai/openai-apps-sdk-examples/issues/109)).
   Never put a scheme there.
-- We send `https://*` for `connect_domains` / `resource_domains`, so any
-  https playback URL works (confirmed with an external mp4).
+- `connect_domains` / `resource_domains` list exact Qencode origins: player
+  assets (`player-static.qencode.com`, `player.qencode.com`,
+  `player-qa.qencode.com`), temporary-output hosts (`cdn.qencode.com`,
+  `storage.qencode.com`, `storage-nyc3.qencode.com`), the shared live host
+  `stream.qencode.com`, and the four known
+  regional S3 endpoints. Public Media Storage CDN is two host wildcards,
+  `https://*.media-storage.us-west.qencode.com` and
+  `https://*.media-storage.eu-central.qencode.com`. There is no
+  `https://*.qencode.com`. The server applies the same allowlist before
+  rendering a player. `frame_domains` stays omitted.
 - `openai/widgetDomain` **must** be the RS host. Without it ChatGPT has no
   sandbox origin to bind the policy to and applies **none** of
   `openai/widgetCSP`. That is the "CSP off" badge. Never mirror this as
   `ui.domain` — Claude derives that itself and rejects a server-supplied
   value.
-- HLS therefore cannot do MSE in the ChatGPT sandbox. The widget nests an
-  iframe to `/player-embed.html` on the RS origin (`frame_domains` /
-  `redirect_domains`). That document sets its own HTTP CSP with `blob:`.
+- HLS cannot play inside the ChatGPT sandbox. `open_player` still returns a
+  result for `.m3u8` / `.mpd` on ChatGPT and Codex, with `client_note` and no
+  license key. The host mounts the card anyway; the card shows that sentence
+  instead of a player. `frame_domains` and `ui.csp.frameDomains` stay omitted
+  because either iframe allowlist aborts the review scan. A blocked analytics
+  beacon is not shown: those hosts are absent from `openai/widgetCSP` because
+  listing them made ChatGPT drop `player-static`.
 
 ### Claude / Cursor — `ui.csp`
 
 - A bare `https://*` or the `https:` scheme-source **poisons the whole
   list**: the host drops every source (including the player bootstrapper)
   and the widget dies with "player script failed to load".
-- Omitting CSP entirely also falls back to a restrictive default. We must
-  ship an explicit allowlist: `player-static.qencode.com`, `*.qencode.com`,
-  `*.cloudfront.net`, plus `blob:`.
+- Omitting CSP entirely also falls back to a restrictive default. We ship the
+  same fixed Qencode-origin list plus `blob:`.
 - They **block `frame-src`**, so the nested embed is unavailable. In-widget
   MSE is the only HLS path, which is why `blob:` belongs on this list.
 - An earlier claim that `blob:` poisons `ui.csp` came from prod while it ran
@@ -136,17 +147,48 @@ surface, but mixed content (http) is rejected, and:
   `_require_self_contained_manifest` rejects presigned ones: the signature
   covers only the playlist, relative segments 403, the player spins forever.
   `get_download_url` always presigns — it is the wrong tool for a manifest.
-  For Media Storage, build
-  `https://<bucket>.media-storage.<region>.qencode.com/<key>` yourself.
-- On strict hosts, `_require_playable_source_for_client` rejects non-Qencode
-  origins up front. The agent must **not** silently repack/transcode/upload;
-  it tells the user and offers `create_bucket` + `download_url_to_bucket`
-  only after they agree.
+  For Media Storage, pass `cdn_url` from `list_objects` (omitted on a
+  private bucket; do not substitute a presign).
+- An unlisted video host returns `client_note` and no license key, and the
+  card shows that sentence instead of an empty error shell. Poster URLs
+  outside the allowlist are still rejected. Public Media Storage playback is `cdn_url`
+  on `*.media-storage.us-west.qencode.com` or
+  `*.media-storage.eu-central.qencode.com`. The agent must **not** silently
+  repack, transcode, or upload a URL the card cannot play.
+- `open_player` remains `openWorldHint: true`: the widget fetches the
+  caller-provided URL in the browser, and OpenAI review classifies that
+  network interaction as open-world even when the URL is allowlisted.
 - Signed-cookie / DRM playback is not supported in the chat sandbox yet.
+- Dead links: `open_player` probes a strict-host URL from the RS
+  (one byte, 4 s, after the SSRF check). 401/403/404 returns the usual note
+  card with `PLAYER_UNAVAILABLE` copy: `presigned` (expired signature, 401
+  with no CORS, which only the server can see), `temp` (`storage-*.qencode.com`,
+  about 24 h) or `gone`. A probe error or any other status plays as usual.
+  If the widget's own probe later sees 401/403/404 after a media error, it
+  swaps the player for the same card instead of the red diagnostic bar; the
+  raw diagnostic goes to `console.warn`.
 
 `prefer_nested_embed` is decided **on the server** from the host identity
 and the source type. The widget must not sniff the client for this: ChatGPT
 often omits `window.openai` in the sandbox.
+
+### `/player-embed.html` input checks
+
+The embed is public and unauthenticated, so its hash and `postMessage`
+payloads are untrusted. It applies the same rules as `open_player`:
+
+- `source_url` and `poster_url` must be `https` on the strict playback host
+  list. `render_player_embed_html` bakes in `STRICT_PLAYBACK_HOSTS` and the
+  Media Storage suffixes, so the two lists cannot drift. A foreign source
+  shows an error and mounts nothing; a foreign poster is dropped.
+- `env` comes from the server (`QENCODE_PLAYER_ENV`); the caller's is ignored.
+  `title` is capped at 200 chars, and `source_type` must look like a MIME type.
+- `qencode-embed-init` is accepted only from `window.parent`, and only when
+  the page is framed. Opened top-level, the hash is the only input.
+- The response carries `X-Content-Type-Options: nosniff`.
+
+Only ChatGPT uses the embed, so a change here needs HLS + MP4 retested in
+ChatGPT.
 
 ---
 
@@ -188,6 +230,10 @@ card, a vertical bar eats width, and that triggers a horizontal one.
 - Sum visible children as well as `scrollHeight`: with `overflow: hidden`,
   a clipped document can report a height no larger than the box it was
   already squeezed into, which latches the player short.
+- A note-only card (no license key, `client_note` set) reports the status
+  line only. `scrollHeight` there equals the host's default player iframe
+  and latches a black 16:9 under the sentence. The host still mounts the
+  tool's output template; the card cannot be omitted.
 
 ### A scrollbar on both cards
 
@@ -304,8 +350,10 @@ changes.
 
 URI templates (`ui://widget/qencode-player-{version}.html` and the jobs
 equivalent) serve current HTML for any older id, including the
-timestamp-based ones already cached by live sessions. Do **not** append
-those to `PLAYER_WIDGET_LEGACY_URIS` (fixed v4–v10-era names only).
+timestamp-based and v4–v10-era names already cached by live sessions. Do
+**not** advertise those as direct resources: it duplicates widget metadata in
+`resources/list`. Only the unversioned pre-template player URI remains a
+direct legacy resource.
 
 If tool titles or descriptions change, regenerate
 `tests/protocol/tools_list.snapshot.json` and the description hashes

@@ -154,3 +154,4 @@ See also: `qencode://recipe/mp4_ladder` (single-source MP4 ladder), `qencode://r
 - **Audio glitches at clip boundaries** are common when inputs have different sample rates; pre-normalize or accept brief glitches.
 - **Total duration** is the sum of all input durations (minus any clipped portions). Long stitch jobs run long and bill accordingly.
 - **Source URLs all need to be reachable** by Qencode. A single 404 fails the whole stitch.
+- **Media Storage clips:** copy `cdn_url` (public) or `destination_url` (private) for each `stitch[].url` — same rule as `source`. Do not assemble the host.

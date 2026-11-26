@@ -24,11 +24,16 @@ import asyncio
 import contextlib
 import logging
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from .events import UsageEvent
     from .sink import Sink
+
+
+class JsonRow(Protocol):
+    """Anything the writer can serialise into ``tool_usage``."""
+
+    def to_json_row(self) -> dict[str, Any]: ...
 
 logger = logging.getLogger("qencode_mcp.usage")
 
@@ -63,7 +68,7 @@ class UsageEmitter:
 
     # -- hot path -----------------------------------------------------------
 
-    def emit(self, event: UsageEvent) -> None:
+    def emit(self, event: JsonRow) -> None:
         """Enqueue an event. Synchronous, never raises, never blocks.
 
         Called from the tool hot path (the ``call_tool`` hook), so it must be
@@ -133,9 +138,9 @@ class UsageEmitter:
             if self._closing and self._queue.empty():
                 break
 
-    async def _collect_batch(self) -> list[UsageEvent]:
+    async def _collect_batch(self) -> list[JsonRow]:
         """Wait up to ``flush_interval`` for the first event, then grab ready ones."""
-        batch: list[UsageEvent] = []
+        batch: list[JsonRow] = []
         try:
             first = await asyncio.wait_for(self._queue.get(), timeout=self._flush_interval)
         except asyncio.TimeoutError:
@@ -152,7 +157,7 @@ class UsageEmitter:
             batch.append(item)  # type: ignore[arg-type]
         return batch
 
-    async def _flush(self, batch: list[UsageEvent]) -> None:
+    async def _flush(self, batch: list[JsonRow]) -> None:
         rows = []
         for event in batch:
             try:

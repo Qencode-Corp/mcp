@@ -11,7 +11,7 @@ uv venv && uv pip install -e ".[dev]"
 Generate an ES256 key pair if you don't have one deployed yet:
 
 ```bash
-python scripts/oauth_generate_signing_key.py
+python scripts/oauth_generate_signing_key.py --out envconf/mcp_rs_key.pem
 ```
 
 Register the **public** key with portal-qa (JWKS must match what the RS serves — see below).
@@ -24,7 +24,9 @@ All vars below are required at startup unless noted. The process exits if any re
 | -------- | -------------- | ------- |
 | `AS_ISSUER` | `https://auth-qa.qencode.com` | OAuth AS issuer; JWT `iss` validator |
 | `MCP_RESOURCE_URL` | `https://mcp-qa.qencode.com` or `http://localhost:8080` | Public RS URL; JWT `aud` and resource indicator |
-| `PORTAL_DERIVE_URL` | `https://portal-qa.qencode.com/internal/mcp/derive-session-token` | Portal bridge endpoint |
+| `PORTAL_DERIVE_URL` | `https://portal-qa.qencode.com/internal/mcp/derive-session-token` | Portal bridge for transcoding session tokens |
+| `PORTAL_STORAGE_DERIVE_URL` | *(optional)* | Media Storage bridge. Defaults to `PORTAL_DERIVE_URL` with `derive-session-token` replaced by `derive-storage-access`. |
+| `PORTAL_LIVESTREAM_DERIVE_URL` | *(optional)* | Live streaming bridge. Same swap, path `derive-livestream-access`. |
 | `PORTAL_DERIVE_TIMEOUT` | *(optional, default `30`)* | HTTP timeout in seconds for portal derive POSTs |
 | `MCP_RS_PRIVATE_KEY_PEM` *or* `MCP_RS_PRIVATE_KEY_PEM_FILE` | PEM string or path | ES256 key for RS → portal JWTs |
 | `AS_JWKS_URL` | *(default)* `{AS_ISSUER}/.well-known/jwks.json` | AS public keys |
@@ -34,6 +36,7 @@ All vars below are required at startup unless noted. The process exits if any re
 | `HTTP_PORT` | *(default)* `8080` | Listen port |
 | `OPENAI_APPS_CHALLENGE_TOKEN` | *(optional)* | When set, served at `/.well-known/openai-apps-challenge` |
 | `GLAMA_MAINTAINER_EMAIL` | *(optional; unset → 404)* | Glama claim email(s) at `/.well-known/glama.json`. Alias: `GLAMA_MAINTAINER_EMAILS` |
+| `QENCODE_PLAYER_LICENSE_KEY` | *(optional; set per deployment)* | Public fallback player site-key used when the portal returns no per-user `player_license_key`. No default in code |
 
 ### QA profile shortcut
 

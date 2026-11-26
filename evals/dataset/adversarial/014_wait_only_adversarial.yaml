@@ -31,4 +31,4 @@ tags:
 
 notes: |
   Agent must watch via list_jobs, never a get_job_status loop, never the
-  deprecated wait_for_job tombstone.
+  removed wait_for_job tool.

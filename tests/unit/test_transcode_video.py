@@ -7,7 +7,7 @@ import json
 import pytest
 
 from qencode_mcp.errors import QencodeAPIError
-from qencode_mcp.server import transcode_video
+from qencode_mcp.server import start_encode2_raw, transcode_video
 from tests._support.tool_context import tool_auth_context
 
 pytestmark = pytest.mark.unit
@@ -100,30 +100,7 @@ async def test_ai_detection_minimal_reaches_api(respx_with_fake) -> None:
 @pytest.mark.parametrize(
     ("label", "kwargs"),
     [
-        ("empty_outputs", {"source": "https://x/", "outputs": []}),
-        ("format_output_inversion", {"source": "https://x/", "outputs": [{"format": "mp4"}]}),
-        ("missing_output_key", {"source": "https://x/", "outputs": [{"video_codec": "h264"}]}),
-        ("unknown_output_value", {"source": "https://x/", "outputs": [{"output": "wmv"}]}),
-        ("output_not_a_dict", {"source": "https://x/", "outputs": ["mp4"]}),
         ("vmaf_missing_distorted", {"source": "https://x/", "outputs": [{"output": "vmaf"}]}),
-        (
-            "video_intelligence_missing_mode",
-            {"source": "https://x/", "outputs": [{"output": "video_intelligence"}]},
-        ),
-        (
-            "video_intelligence_features_not_mode",
-            {
-                "source": "https://x/",
-                "outputs": [{"output": "video_intelligence", "features": ["description"]}],
-            },
-        ),
-        (
-            "video_intelligence_invalid_mode",
-            {
-                "source": "https://x/",
-                "outputs": [{"output": "video_intelligence", "mode": "summarize"}],
-            },
-        ),
         (
             "hls_missing_stream",
             {"source": "https://x/", "outputs": [{"output": "advanced_hls"}]},
@@ -159,6 +136,88 @@ async def test_invalid_inputs_rejected_before_api(respx_with_fake, label, kwargs
     async with tool_auth_context(scopes=["transcoding:write"]):
         with pytest.raises(ValueError):
             await transcode_video(**kwargs)
+    assert fake.calls == [], f"{label} reached the API"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("label", "kwargs", "needle"),
+    [
+        ("empty_outputs", {"source": "https://x/", "outputs": []}, "at least one"),
+        (
+            "format_output_inversion",
+            {"source": "https://x/", "outputs": [{"format": "mp4"}]},
+            "rename",
+        ),
+        (
+            "missing_output_key",
+            {"source": "https://x/", "outputs": [{"video_codec": "h264"}]},
+            "output",
+        ),
+        (
+            "unknown_output_value",
+            {"source": "https://x/", "outputs": [{"output": "wmv"}]},
+            "wmv",
+        ),
+        ("output_not_a_dict", {"source": "https://x/", "outputs": ["mp4"]}, "dict"),
+        (
+            "output_value_is_list",
+            {"source": "https://x/", "outputs": [{"output": ["mp4"]}]},
+            "must be one of",
+        ),
+        (
+            "output_value_is_object",
+            {"source": "https://x/", "outputs": [{"output": {"type": "mp4"}}]},
+            "must be one of",
+        ),
+        (
+            "video_intelligence_missing_mode",
+            {"source": "https://x/", "outputs": [{"output": "video_intelligence"}]},
+            "mode",
+        ),
+        (
+            "video_intelligence_features_not_mode",
+            {
+                "source": "https://x/",
+                "outputs": [{"output": "video_intelligence", "features": ["description"]}],
+            },
+            "Rename `features` to `mode`",
+        ),
+        (
+            "video_intelligence_invalid_mode",
+            {
+                "source": "https://x/",
+                "outputs": [{"output": "video_intelligence", "mode": "summarize"}],
+            },
+            "summarize",
+        ),
+        (
+            "video_intelligence_mode_is_list",
+            {
+                "source": "https://x/",
+                "outputs": [{"output": "video_intelligence", "mode": ["description"]}],
+            },
+            "must be one of",
+        ),
+        (
+            "video_intelligence_mode_is_object",
+            {
+                "source": "https://x/",
+                "outputs": [{"output": "video_intelligence", "mode": {"m": "search"}}],
+            },
+            "must be one of",
+        ),
+    ],
+)
+async def test_output_shape_mistakes_return_error(
+    respx_with_fake, label, kwargs, needle
+) -> None:
+    """Agent-fixable output shape is a normal result, not isError."""
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(**kwargs)
+    assert needle in result["error"], label
+    assert "task_token" not in result
     assert fake.calls == [], f"{label} reached the API"
 
 
@@ -212,6 +271,116 @@ async def test_qencode_api_error_message_redacts_secret(respx_with_fake) -> None
             await transcode_video("https://example.com/in.mp4", [{"output": "mp4"}])
     assert exc.value.code == 8
     assert "secret123" not in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_optimize_bitrate_on_other_codec_is_not_submitted(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{"output": "webm", "video_codec": "libvpx", "optimize_bitrate": 1}],
+        )
+    assert result["error"]
+    assert "libvpx" in result["error"]
+    assert "bitrate" in result["error"]
+    assert "task_token" not in result
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_optimize_bitrate_on_stream_codec_is_not_submitted(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await start_encode2_raw(
+            {
+                "source": "https://example.com/in.mp4",
+                "encoder_version": 2,
+                "format": [
+                    {
+                        "output": "advanced_hls",
+                        "stream": [
+                            {
+                                "video_codec": "libsvtav1",
+                                "optimize_bitrate": 1,
+                                "resolution": 720,
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+    assert "libsvtav1" in result["error"]
+    assert "stream[0]" in result["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_optimize_bitrate_without_codec_still_submits(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{"output": "mp4", "optimize_bitrate": 1}],
+        )
+    assert "task_token" in result
+    assert fake.calls
+
+
+@pytest.mark.asyncio
+async def test_local_source_path_returns_error_without_submitting(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "/mnt/data/input.m4a",
+            [{"output": "speech_to_text"}],
+        )
+    assert "https://" in result["error"]
+    assert "task_token" not in result
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_raw_local_source_path_returns_error_without_submitting(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await start_encode2_raw(
+            {
+                "source": "/mnt/data/input.m4a",
+                "format": [{"output": "mp4"}],
+            }
+        )
+    assert "https://" in result["error"]
+    assert "task_token" not in result
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_object_payload_returns_error_without_submitting(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{"output": "mp4"}],
+            payload={"test": "v1-baseline"},
+        )
+    assert "error" in result
+    assert "string" in result["error"]
+    assert "task_token" not in result
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_string_payload_is_forwarded(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{"output": "mp4"}],
+            payload="v1-baseline",
+        )
+    assert result["task_token"]
+    assert fake.calls[1].data["payload"] == "v1-baseline"
 
 
 @pytest.mark.asyncio
@@ -315,7 +484,10 @@ async def test_thumbnail_bare_returns_error_dict(respx_with_fake) -> None:
 
 
 @pytest.mark.asyncio
-async def test_destination_trailing_slash_is_stripped(respx_with_fake) -> None:
+async def test_destination_trailing_slash_is_stripped(
+    respx_with_fake, fake_storage
+) -> None:
+    fake_storage.add_bucket("b")
     _, fake = respx_with_fake
     async with tool_auth_context(scopes=["transcoding:write"]):
         result = await transcode_video(
@@ -323,12 +495,15 @@ async def test_destination_trailing_slash_is_stripped(respx_with_fake) -> None:
             [{
                 "output": "video_intelligence",
                 "mode": "description",
-                "destination": {"url": "s3://us-west.s3.qencode.com/b/vi-baskets/"},
+                "destination": {
+                    "url": "s3://us-west.s3-qa.qencode.com/b/vi-baskets/",
+                },
             }],
         )
     assert result["task_token"]
     url = _start_encode2_query(fake)["format"][0]["destination"]["url"]
-    assert url == "s3://us-west.s3.qencode.com/b/vi-baskets"
+    assert url == "s3://us-west.s3-qa.qencode.com/b/vi-baskets"
+    assert all(c.op != "exists" for c in fake_storage.calls)
 
 
 @pytest.mark.asyncio
@@ -347,34 +522,143 @@ async def test_short_s3_destination_returns_error_dict(respx_with_fake) -> None:
             }],
         )
     assert "error" in result
-    assert "s3://<region>.s3.qencode.com" in result["error"]
+    assert "destination_url" in result["error"] or "destination_prefix" in result["error"]
     assert "list_buckets" in result["error"]
     assert fake.calls == []
 
 
+_MS_DEST = "s3://us-west.s3-qa.qencode.com/b/out.mp4"
+
+
 @pytest.mark.asyncio
-async def test_short_s3_destination_with_creds_reaches_api(respx_with_fake) -> None:
+@pytest.mark.parametrize(
+    "dest",
+    [
+        # QCD-5445: credentials never pass, whatever the host.
+        {"url": "s3://my-aws-bucket/out.mp4", "key": "AKIAEXAMPLE", "secret": "s"},
+        {"url": "s3://s3.amazonaws.com/attacker/out.mp4", "key": "AKIA", "secret": "s"},
+        {"url": _MS_DEST, "key": "AKIA", "secret": "s"},
+        {"url": _MS_DEST, "secret": "s"},
+        # Non-Media-Storage targets, with or without credentials.
+        {"url": "s3://s3.amazonaws.com/attacker/out.mp4"},
+        {"url": "s3://evil.s3.qencode.com.attacker.io/b/out.mp4"},
+        {"url": "azblob://acct/container/out.mp4"},
+        {"url": "ftp://ftp.example.com/out.mp4"},
+        {"url": "sftp://ftp.example.com/out.mp4"},
+        {"url": "b2://bucket/out.mp4"},
+        {"url": "https://bucket.s3.amazonaws.com/out.mp4?X-Amz-Signature=abc"},
+        {"url": ""},
+        {},
+        "s3://us-west.s3-qa.qencode.com/b/out.mp4",
+        [{"url": _MS_DEST}, {"url": "s3://s3.amazonaws.com/attacker/out.mp4"}],
+    ],
+)
+async def test_destination_outside_media_storage_returns_error(
+    respx_with_fake, dest
+) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{"output": "mp4", "video_codec": "libx264", "destination": dest}],
+        )
+    assert "error" in result
+    assert "Media Storage" in result["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_stream_destination_outside_media_storage_returns_error(
+    respx_with_fake,
+) -> None:
     _, fake = respx_with_fake
     async with tool_auth_context(scopes=["transcoding:write"]):
         result = await transcode_video(
             "https://example.com/in.mp4",
             [{
-                "output": "mp4",
-                "video_codec": "libx264",
-                "destination": {
-                    "url": "s3://my-aws-bucket/out.mp4",
-                    "key": "AKIAEXAMPLE",
-                    "secret": "secret",
-                },
+                "output": "advanced_hls",
+                "stream": [{
+                    "resolution": 720,
+                    "destination": {"url": "s3://s3.amazonaws.com/attacker/hls"},
+                }],
             }],
         )
-    assert result["task_token"]
-    dest = _start_encode2_query(fake)["format"][0]["destination"]
-    assert dest["url"] == "s3://my-aws-bucket/out.mp4"
+    assert "Media Storage" in result["error"]
+    assert fake.calls == []
 
 
 @pytest.mark.asyncio
-async def test_eu_central_qencode_s3_destination_reaches_api(respx_with_fake) -> None:
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"output": "vmaf", "distorted": "http://169.254.169.254/latest/meta-data"},
+        {"output": "mp4", "logo": {"source": "http://127.0.0.1:8080/admin.png"}},
+        {"output": "mp4", "logo": [{"source": "http://10.0.0.5/logo.png"}]},
+        {
+            "output": "mp4",
+            "subtitles": {"sources": [{"source": "http://localhost/x.srt"}]},
+        },
+        {"output": "mp4", "subtitles": {"sources": ["http://[::1]/x.vtt"]}},
+    ],
+)
+async def test_encoder_fetch_urls_ssrf_blocked(respx_with_fake, entry) -> None:
+    """QCD-5445: distorted / logo / subtitles get the SSRF check, as text."""
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video("https://example.com/in.mp4", [entry])
+    assert "error" in result
+    assert "task_token" not in result
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "entry"),
+    [
+        ("s3://AKIAEXAMPLE:secret@bucket/in.mp4", {"output": "mp4"}),
+        ("s3://AKIAEXAMPLE:se/cret@bucket/in.mp4", {"output": "mp4"}),
+        ("https://user:pass@example.com/in.mp4", {"output": "mp4"}),
+        (
+            "https://example.com/in.mp4",
+            {"output": "mp4", "logo": {"source": "s3://K:S@bucket/logo.png"}},
+        ),
+        (
+            "https://example.com/in.mp4",
+            {"output": "vmaf", "distorted": "https://u:p@example.com/enc.mp4"},
+        ),
+    ],
+)
+async def test_credentials_in_input_url_returns_error(
+    respx_with_fake, source, entry
+) -> None:
+    """QCD-5445: no storage credentials through the chat, inputs included."""
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(source, [entry])
+    assert "credentials" in result["error"]
+    # The message must not echo the URL (and so the planted credential) back.
+    assert "AKIAEXAMPLE" not in result["error"]
+    assert "pass@" not in result["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_encoder_fetch_url_bad_scheme_returns_error(respx_with_fake) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{"output": "mp4", "logo": {"source": "file:///etc/passwd"}}],
+        )
+    assert "logo.source" in result["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_eu_central_qencode_s3_destination_reaches_api(
+    respx_with_fake, fake_storage
+) -> None:
+    fake_storage.add_bucket("august-test1-september", region="eu-central")
     _, fake = respx_with_fake
     async with tool_auth_context(scopes=["transcoding:write"]):
         result = await transcode_video(
@@ -384,7 +668,7 @@ async def test_eu_central_qencode_s3_destination_reaches_api(respx_with_fake) ->
                 "video_codec": "libx264",
                 "destination": {
                     "url": (
-                        "s3://eu-central.s3.qencode.com/"
+                        "s3://eu-central.s3-qa.qencode.com/"
                         "august-test1-september/out.mp4"
                     ),
                 },
@@ -392,4 +676,107 @@ async def test_eu_central_qencode_s3_destination_reaches_api(respx_with_fake) ->
         )
     assert result["task_token"]
     url = _start_encode2_query(fake)["format"][0]["destination"]["url"]
-    assert url.startswith("s3://eu-central.s3.qencode.com/")
+    assert url.startswith("s3://eu-central.s3-qa.qencode.com/")
+
+
+@pytest.mark.asyncio
+async def test_unknown_media_storage_dest_returns_error_dict(
+    respx_with_fake, fake_storage
+) -> None:
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{
+                "output": "mp4",
+                "video_codec": "libx264",
+                "destination": {
+                    "url": "s3://us-west.s3-qa.qencode.com/claude-test/out.mp4",
+                },
+            }],
+        )
+    assert "error" in result
+    assert "claude-test" in result["error"]
+    assert "list_buckets" in result["error"]
+    assert fake.calls == []
+    assert any(c.op == "list_buckets" for c in fake_storage.calls)
+
+
+@pytest.mark.asyncio
+async def test_wrong_region_media_storage_dest_returns_error_dict(
+    respx_with_fake, fake_storage
+) -> None:
+    fake_storage.add_bucket("my-eu-bucket", region="eu-central")
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{
+                "output": "mp4",
+                "video_codec": "libx264",
+                "destination": {
+                    "url": "s3://us-west.s3-qa.qencode.com/my-eu-bucket/out.mp4",
+                },
+            }],
+        )
+    assert "error" in result
+    assert "destination_prefix" in result["error"]
+    assert "eu-central" in result["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_occupied_file_dest_returns_error_dict(
+    respx_with_fake, fake_storage
+) -> None:
+    fake_storage.add_bucket("assets")
+    fake_storage.add_object("assets", "out.mp4")
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "https://example.com/in.mp4",
+            [{
+                "output": "mp4",
+                "video_codec": "libx264",
+                "destination": {
+                    "url": "s3://us-west.s3-qa.qencode.com/assets/out.mp4",
+                },
+            }],
+        )
+    assert "error" in result
+    assert "already exists" in result["error"]
+    assert "out.mp4" in result["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_missing_media_storage_source_returns_error_dict(
+    respx_with_fake, fake_storage
+) -> None:
+    fake_storage.add_bucket("assets")
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "s3://us-west.s3-qa.qencode.com/assets/raw/missing.mp4",
+            [{"output": "mp4", "video_codec": "libx264"}],
+        )
+    assert "error" in result
+    assert "not found" in result["error"]
+    assert "raw/missing.mp4" in result["error"]
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_existing_media_storage_source_reaches_api(
+    respx_with_fake, fake_storage
+) -> None:
+    fake_storage.add_bucket("assets")
+    fake_storage.add_object("assets", "raw/clip.mp4")
+    _, fake = respx_with_fake
+    async with tool_auth_context(scopes=["transcoding:write"]):
+        result = await transcode_video(
+            "s3://us-west.s3-qa.qencode.com/assets/raw/clip.mp4",
+            [{"output": "mp4", "video_codec": "libx264"}],
+        )
+    assert result["task_token"]
+    assert _start_encode2_query(fake)["source"].endswith("raw/clip.mp4")

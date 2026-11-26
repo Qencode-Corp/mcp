@@ -61,7 +61,7 @@ The JSON has the same shape as `ffprobe -of json -show_format -show_streams`. To
 
 ## Why use metadata output instead of running ffprobe yourself
 
-- The source file may live behind credentials Qencode already has (TUS upload, S3 with `s3://KEY:SECRET@…`).
+- The source file may live where Qencode can already read it (TUS upload, a Media Storage object, or a presigned GET URL). URLs with embedded credentials are rejected by this connector.
 - You're already calling Qencode for transcoding — bundling a metadata output adds no API overhead and finishes in seconds (much faster than a transcode).
 - The output is structured, dated, and can be persisted to your storage.
 

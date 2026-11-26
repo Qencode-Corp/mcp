@@ -160,7 +160,7 @@ class FakeQencode:
         if default_fixtures_dir() is None:
             raise FileNotFoundError(
                 f"QA fixtures not found under {DEFAULT_FIXTURES_DIR}. "
-                "Run scripts/capture_qa_fixtures.py on QA and copy JSON locally."
+                "Copy redacted QA JSON fixtures there locally."
             )
         return cls(auto_complete_after_polls=auto_complete_after_polls, fixtures_dir="auto")
 

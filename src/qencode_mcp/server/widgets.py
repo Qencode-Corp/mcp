@@ -46,15 +46,50 @@ PLAYER_WIDGET_MIME = "text/html;profile=mcp-app"
 # Public HTTP path on this RS that serves the nested player embed (see
 # ``render_player_embed_html``). ChatGPT's widget sandbox often blocks
 # ``media-src blob:`` needed for MSE HLS; the embed runs on the RS origin
-# with its own CSP that allows ``blob:``, while ``https://*`` for ChatGPT is
-# preserved on the parent widget.
+# with its own CSP that allows ``blob:``, while the parent widget stays limited
+# to Qencode-owned HTTPS origins.
 PLAYER_EMBED_PATH = "/player-embed.html"
 
 # Widget cache key for ChatGPT, bumped BY HAND when the player HTML, its CSP or
 # the embed changes. A per-deploy id (timestamp) busts the cache automatically
 # but leaks into every tool title in the client's permission list, which is not
 # worth it — restarts far outnumber widget changes.
-WIDGET_VERSION = "v17"
+WIDGET_VERSION = "v32"
+
+# User-facing copy for a playback URL that answers 401/403/404 (QCD-4775).
+# ``open_player`` probes the URL and returns this as the card's note; the
+# widget shows the same text when its own probe finds the link dead later.
+PLAYER_UNAVAILABLE = {
+    "presigned": {
+        "title": "The link has expired.",
+        "body": (
+            "Signed playback links only last a few minutes. "
+            "Paste a new URL in the chat, or ask me to issue a fresh one."
+        ),
+    },
+    "temp": {
+        "title": "This temporary file is no longer available.",
+        "body": (
+            "Qencode deletes results from temporary storage about 24 hours "
+            "after the job finishes. Paste a new URL, or ask me to run the "
+            "job again. If you need to keep the next result, say so and I "
+            "can store it in a bucket."
+        ),
+    },
+    "gone": {
+        "title": "This link is no longer valid.",
+        "body": (
+            "Paste a working URL in the chat, or ask me to get a fresh one "
+            "from the job if I still can."
+        ),
+    },
+}
+
+
+def player_unavailable_note(kind: str) -> str:
+    """One-line card note for an unavailable playback URL of ``kind``."""
+    msg = PLAYER_UNAVAILABLE.get(kind) or PLAYER_UNAVAILABLE["gone"]
+    return f"{msg['title']} {msg['body']}"
 
 # Canonical URI the ``open_player`` tool points at.
 PLAYER_WIDGET_URI = f"ui://widget/qencode-player-{WIDGET_VERSION}.html"
@@ -65,56 +100,18 @@ PLAYER_WIDGET_URI = f"ui://widget/qencode-player-{WIDGET_VERSION}.html"
 # "Failed to fetch template" / Unknown resource.
 PLAYER_WIDGET_URI_TEMPLATE = "ui://widget/qencode-player-{version}.html"
 
-# Fixed historical URIs from before auto build-ids (v4–v10 era). Keep serving
-# current HTML under these names. Newer SHA-based URIs are covered by the
-# template above — do NOT append every deploy SHA here.
+# The unversioned historical URI predates the versioned URI template and must
+# remain a direct resource. All versioned historical URIs (including v4–v10
+# and old timestamp IDs) resolve through the template above, so advertising
+# direct copies would bloat ``resources/list`` without improving compatibility.
 PLAYER_WIDGET_LEGACY_URIS = (
     "ui://widget/qencode-player.html",
-    "ui://widget/qencode-player-v4.html",
-    "ui://widget/qencode-player-v5.html",
-    "ui://widget/qencode-player-v6.html",
-    "ui://widget/qencode-player-v7.html",
-    "ui://widget/qencode-player-v8.html",
-    "ui://widget/qencode-player-v9.html",
-    "ui://widget/qencode-player-v10.html",
 )
 
-# CSP allowlist for the sandboxed iframe — HOST-SPECIFIC by design.
-#
-# The two ecosystems enforce CSP oppositely, so we declare DIFFERENT lists per
-# host key (verified live on QA):
-#
-# * ChatGPT reads ``openai/widgetCSP`` and HONORS a broad ``https://*`` wildcard
-#   — with it, the player streams a playback URL from ANY https origin (confirmed:
-#   an external mp4 played). So for ChatGPT we open it up: any transcoded/hosted
-#   output plays without maintaining a domain list.
-# * Claude / Cursor (and other MCP Apps hosts) read ``ui.csp`` and REJECT broad
-#   tokens: a bare ``https://*`` or the ``https:`` scheme-source POISONS the whole
-#   list — the host drops every source (incl. the player bootstrapper) and falls
-#   back to restrictive defaults, so even a valid Qencode URL fails with "player
-#   script failed to load". These hosts also apply a restrictive default when the
-#   CSP is OMITTED entirely. So for them we MUST ship an explicit allowlist.
-#
-# Net effect: ChatGPT = play anything; Claude/Cursor = Qencode-hosted output only
-# (``*.qencode.com`` / per-account CloudFront + the player bootstrapper host).
-# For a specific third-party origin on Claude/Cursor, add it to the strict lists.
-#
-# ChatGPT applies BOTH keys, but ``openai/widgetCSP`` takes DOMAINS only, and a
-# scheme-source there (``blob:`` / ``data:``) 424s the WHOLE connector — every
-# tool dies, not just the player (openai-apps-sdk-examples#109). That constraint
-# is hard and independently confirmed, so the ChatGPT lists stay https-only and
-# MSE there goes through the nested ``/player-embed.html`` embed, which sets
-# ``blob:`` in its own HTTP response CSP.
-#
-# ``ui.csp`` (Claude / Cursor) is the opposite: they block ``frame-src``, so the
-# nested embed is unavailable and in-widget MSE is the only path — which needs
-# ``blob:`` in this allowlist. It is listed there; see the note on
-# ``_CSP_STRICT_RESOURCE_DOMAINS``.
-#
-# When ChatGPT still blocks ``media-src blob:`` (it cannot carry the scheme in
-# ``openai/widgetCSP``), the widget nests an iframe to ``PLAYER_EMBED_PATH``
-# on this RS. That needs ``frameDomains`` / ``frame_domains`` pointing at the
-# RS origin — without losing ``https://*``.
+# CSP allowlist for the sandboxed iframe. Every host may load Qencode-owned
+# HTTPS origins only. The OpenAI and MCP Apps fields remain separate because
+# OpenAI permits HTTPS origins only, while Claude/Cursor need ``blob:`` for
+# in-widget MSE HLS. ChatGPT/Codex use the nested embed for that HLS path.
 
 
 def resource_origin() -> str:
@@ -133,31 +130,67 @@ def resource_host() -> str:
     return urlsplit(config.RESOURCE_URL).hostname or ""
 
 
-# Permissive list handed to ChatGPT via ``openai/widgetCSP``.
-_CSP_CHATGPT_CONNECT_DOMAINS = [
-    "https://*",
+# Public Media Storage CDN. One host per bucket
+# (``<bucket>.media-storage.<region>.qencode.com``), so the two regions are
+# host wildcards rather than an exact list. These go on connect/resource
+# only. ``frame_domains`` stays omitted: that key aborts OpenAI review.
+# A bare ``https://*`` is not used — it poisons Claude's whole allowlist.
+_MEDIA_STORAGE_CDN_ORIGINS = (
+    "https://*.media-storage.us-west.qencode.com",
+    "https://*.media-storage.eu-central.qencode.com",
+)
+
+# Fixed Qencode origins plus the Media Storage CDN wildcards above.
+_CSP_QENCODE_HTTPS_DOMAINS = [
+    "https://player-static.qencode.com",
+    "https://player.qencode.com",
+    # QA runtime. ``QENCODE_PLAYER_ENV=qa`` makes the bootstrapper load
+    # ``player.js`` from this host; without it Claude blocks script-src-elem.
+    "https://player-qa.qencode.com",
+    "https://cdn.qencode.com",
+    "https://storage.qencode.com",
+    "https://storage-nyc3.qencode.com",
+    # Shared live playback host. A stream uses it only when custom-domain
+    # playback is on and no customer domain is selected. Default live URLs
+    # are ``play-<id>.qencode.com`` and are not covered by this entry.
+    "https://stream.qencode.com",
+    "https://us-west.s3.qencode.com",
+    "https://eu-central.s3.qencode.com",
+    "https://us-west.s3-qa.qencode.com",
+    "https://eu-central.s3-qa.qencode.com",
+    *_MEDIA_STORAGE_CDN_ORIGINS,
 ]
-_CSP_CHATGPT_RESOURCE_DOMAINS = [
-    "https://*",
-]
+
+# Player telemetry. Connect-only: the runtime POSTs to ``/v1/<key>/events``.
+# QA uses ``analytics-qa`` when ``QENCODE_PLAYER_ENV=qa``. These are not video
+# hosts, so they stay off the playback allowlist and off ``script-src``.
+_PLAYER_ANALYTICS_ORIGINS = (
+    "https://analytics.qencode.com",
+    "https://analytics-qa.qencode.com",
+)
+
+# OpenAI validates these values as HTTPS origins. Never put ``blob:`` or
+# ``data:`` here: that makes the entire connector fail with HTTP 424.
+# Analytics stays off this list. Adding those hosts made ChatGPT drop the
+# whole allowlist: the sandbox then has ``blob:`` and no ``player-static``,
+# so every format dies on ``script-src-elem``. Claude still gets them via
+# ``ui.csp`` connectDomains.
+_CSP_CHATGPT_CONNECT_DOMAINS = list(_CSP_QENCODE_HTTPS_DOMAINS)
+_CSP_CHATGPT_RESOURCE_DOMAINS = list(_CSP_QENCODE_HTTPS_DOMAINS)
 
 # Strict allowlist handed to Claude / Cursor via the MCP Apps ``ui.csp``.
 # ``script-src`` needs the player bootstrapper host; ``connect-src``/``media-src``
 # need wherever the manifests + segments live.
 _CSP_STRICT_CONNECT_DOMAINS = [
-    "https://player-static.qencode.com",
-    "https://*.cloudfront.net",
-    "https://*.s3.qencode.com",
-    "https://*.qencode.com",
+    *_CSP_QENCODE_HTTPS_DOMAINS,
+    *_PLAYER_ANALYTICS_ORIGINS,
     # hls.js builds its demuxer worker from a ``blob:`` URL, so in-widget MSE
     # cannot work without this. See the note on the resource list below for why
     # it is back after being removed once.
     "blob:",
 ]
 _CSP_STRICT_RESOURCE_DOMAINS = [
-    "https://player-static.qencode.com",
-    "https://*.cloudfront.net",
-    "https://*.qencode.com",
+    *_CSP_QENCODE_HTTPS_DOMAINS,
     # ``media-src blob:`` is mandatory for MSE: hls.js hands the <video> element
     # a MediaSource blob URL, and ``srcObject`` (the only alternative) is
     # Safari-only.
@@ -178,35 +211,56 @@ _CSP_STRICT_RESOURCE_DOMAINS = [
     "blob:",
 ]
 
-# Host allowlist the STRICT (Claude / Cursor) CSP can actually load media from —
-# kept in lockstep with the ``_CSP_STRICT_*`` lists above. On strict hosts the
-# widget sandbox can ONLY reach these origins, so ``open_player`` uses this to
-# reject external playback URLs up front (with an actionable message) instead of
-# letting the sandbox silently drop them and show "player script failed to load".
-STRICT_PLAYBACK_HOSTS = ("qencode.com",)
-STRICT_PLAYBACK_HOST_SUFFIXES = (".qencode.com", ".cloudfront.net")
+# Exact hosts shared by every player host. Wildcards are matched separately
+# so a literal ``*`` is never treated as a hostname. Keep this in lockstep
+# with the CSP lists above so ``open_player`` rejects an unlisted URL before
+# a widget is rendered.
+STRICT_PLAYBACK_HOSTS = tuple(
+    origin.removeprefix("https://")
+    for origin in _CSP_QENCODE_HTTPS_DOMAINS
+    if "*" not in origin
+)
 # Human-readable form for user-facing messages.
-STRICT_PLAYBACK_ALLOWLIST_HUMAN = "*.qencode.com, *.cloudfront.net"
+STRICT_PLAYBACK_ALLOWLIST_HUMAN = "the configured Qencode player domains"
+
+
+def _is_media_storage_cdn_host(host: str) -> bool:
+    """True for ``<bucket>.media-storage.<region>.qencode.com`` in the two regions.
+
+    The CSP host-source ``*.media-storage.<region>.qencode.com`` matches any
+    label under that suffix, including nested ones. The apex itself
+    (no bucket label) does not match. A leading ``*`` in the candidate host
+    is not a real name.
+    """
+    if "*" in host or ".." in host:
+        return False
+    for origin in _MEDIA_STORAGE_CDN_ORIGINS:
+        suffix = origin.removeprefix("https://")[1:]
+        if host.endswith(suffix) and len(host) > len(suffix):
+            return True
+    return False
 
 
 def is_strict_playback_host(host: str | None) -> bool:
-    """True if ``host`` is an origin the strict-CSP player sandbox can load."""
-    h = (host or "").strip().lower()
+    """True if ``host`` is an exact player origin or a Media Storage CDN host."""
+    h = (host or "").strip().lower().rstrip(".")
     if not h:
         return False
-    return h in STRICT_PLAYBACK_HOSTS or h.endswith(STRICT_PLAYBACK_HOST_SUFFIXES)
+    return h in STRICT_PLAYBACK_HOSTS or _is_media_storage_cdn_host(h)
 
 
 def build_widget_meta(*, embed_origin: str | None = None) -> dict:
     """CSP ``_meta`` for the player widget resource.
 
-    ``embed_origin`` defaults to this RS's origin so the nested HLS embed can
-    be framed (and opened via ``openExternal``). Kept as a builder (not a
-    module constant) so tests can pass an explicit origin without mutating
-    process env.
+    ``embed_origin`` defaults to this RS's origin. It is advertised only as
+    ``redirect_domains`` so ChatGPT can open ``/player-embed.html`` outside
+    the sandbox. ``frame_domains`` and ``ui.csp.frameDomains`` are omitted:
+    either iframe allowlist aborts the OpenAI review scan. Claude and Cursor
+    play HLS in-widget via ``blob:`` and do not need those fields. Kept as a
+    builder (not a module constant) so tests can pass an explicit origin
+    without mutating process env.
     """
     origin = (embed_origin or resource_origin()).rstrip("/")
-    frame_domains = [origin]
     # NEVER put a scheme-source (``blob:`` / ``data:``) in ``openai/widgetCSP``:
     # its arrays are https origins only and a scheme there 424s the whole
     # connector (openai-apps-sdk-examples#109). ``ui.csp`` does carry ``blob:``
@@ -216,24 +270,21 @@ def build_widget_meta(*, embed_origin: str | None = None) -> dict:
         # ChatGPT scopes the widget's sandbox origin
         # (``{widgetDomain}.web-sandbox.oaiusercontent.com``) from this field.
         # Without it the host has no origin to bind the policy to and does not
-        # apply ``openai/widgetCSP`` — which is what the "CSP off" badge means,
-        # and why ``frame_domains`` (the nested HLS embed) never took effect.
+        # apply ``openai/widgetCSP`` — which is what the "CSP off" badge means.
         # Deliberately NOT mirrored as ``ui.domain``: Claude derives that value
         # itself and refuses the widget if a server supplies one.
         "openai/widgetDomain": resource_host(),
         "openai/widgetCSP": {
             "connect_domains": list(_CSP_CHATGPT_CONNECT_DOMAINS),
             "resource_domains": list(_CSP_CHATGPT_RESOURCE_DOMAINS),
-            # Nested embed for MSE/HLS when the host blocks ``media-src blob:``.
-            "frame_domains": list(frame_domains),
-            # Fallback: open the same embed URL outside the chat sandbox.
-            "redirect_domains": list(frame_domains),
+            # Open the nested HLS page outside the chat. Do not also list it
+            # under ``frame_domains``: that key aborts OpenAI's review scan.
+            "redirect_domains": [origin],
         },
         "ui": {
             "csp": {
                 "connectDomains": list(_CSP_STRICT_CONNECT_DOMAINS),
                 "resourceDomains": list(_CSP_STRICT_RESOURCE_DOMAINS),
-                "frameDomains": list(frame_domains),
             }
         },
     }
@@ -255,6 +306,12 @@ _WIDGET_TEMPLATE = """<!doctype html>
      triggers a horizontal one. Clip instead; we report the size we need. */
   html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
   body { min-height: 48px; position: relative; }
+  /* Note-only (HLS/DASH on ChatGPT, unlisted host, .mov, presigned manifest):
+     the host still mounts this iframe, but it must not keep a player-sized
+     black canvas under a two-line sentence. */
+  html.note-only, body.note-only { background: #161616; min-height: 0; }
+  body.note-only #qencode-player,
+  body.note-only #fallback { display: none !important; }
   #qencode-player { width: 100%; max-width: 100%; }
   #qencode-player video { display: block; width: 100%; }
   /* Sits ABOVE the player in normal flow, never over it. As an absolute
@@ -311,7 +368,9 @@ _WIDGET_TEMPLATE = """<!doctype html>
   <div id="status">Loading Qencode player…</div>
   <div id="qencode-player"></div>
   <div id="fallback"></div>
-  <script src="https://player-static.qencode.com/release/qencode-bootstrapper.min.js"></script>
+  <!-- async so a slow player-static script cannot block ui/initialize.
+       Claude keeps the iframe hidden until that handshake. -->
+  <script async src="https://player-static.qencode.com/release/qencode-bootstrapper.min.js"></script>
   <script>
   (function () {
     var PLAYER_ENV = __PLAYER_ENV_JSON__;
@@ -324,6 +383,8 @@ _WIDGET_TEMPLATE = """<!doctype html>
     var nestedEmbedActive = false;
     var nestedEmbedBlocked = false;
     var SOURCE_URL = "";
+    var linkInvalid = false;
+    var LINK_MESSAGES = __LINK_MESSAGES_JSON__;
 
     function status(msg, isError) {
       var el = document.getElementById("status");
@@ -343,10 +404,12 @@ _WIDGET_TEMPLATE = """<!doctype html>
     var suppressedViolations = [];
     var lastCspNote = "";
     function renderDiagnostics() {
+      if (linkInvalid) return;
       if (!diagnostics.length) { status(""); return; }
       status(diagnostics.join(" | ") + " [build " + WIDGET_VERSION + "]", true);
     }
     function reportDiagnostic(msg) {
+      if (linkInvalid || !msg) return;
       if (diagnostics.indexOf(msg) === -1) diagnostics.push(msg);
       renderDiagnostics();
       setTimeout(reportSize, 100);
@@ -378,6 +441,17 @@ _WIDGET_TEMPLATE = """<!doctype html>
     document.addEventListener("securitypolicyviolation", function (ev) {
       var directive = ev.violatedDirective || "unknown directive";
       var blocked = ev.blockedURI || "unknown source";
+      // Analytics beacons are telemetry. ChatGPT's connect allowlist cannot
+      // list those hosts — adding them made the host drop player-static and
+      // every format died. The beacon stays blocked there; playback does not
+      // need it, so do not paint a red bar over a working video.
+      if (
+        String(directive).indexOf("connect-src") === 0 &&
+        String(blocked).indexOf("analytics") !== -1 &&
+        String(blocked).indexOf(".qencode.com") !== -1
+      ) {
+        return;
+      }
       lastCspNote = describeCsp(ev);
       // Two violations are unfixable from the server side and harmless, so we
       // stay quiet rather than put a permanent warning under every video:
@@ -411,8 +485,7 @@ _WIDGET_TEMPLATE = """<!doctype html>
       }
       // ChatGPT (and some other hosts) block MSE's blob: MediaSource URL in
       // media-src even when we declare blob: in ui.csp. Fall back to the
-      // nested RS embed, which has its own CSP allowing blob: — without
-      // dropping ChatGPT's https://* allowlist on the parent widget.
+      // nested RS embed, which has its own CSP allowing blob:.
       if (
         !nestedEmbedActive &&
         pendingOut &&
@@ -449,25 +522,61 @@ _WIDGET_TEMPLATE = """<!doctype html>
     // "Source not supported" is what a browser says for an expired link just as
     // much as for a bad codec. Qencode's no-destination outputs live in a
     // 24-hour temp bucket, so a dead URL is the likelier cause — name it.
+    // A dead link (401/403/404) is not a player crash: show the same calm card
+    // as an unsupported format, with QCD-4775 copy, instead of "Error Code 4"
+    // and the red diagnostic bar. ``open_player`` already probes on the server;
+    // this catches a link that died after the card was rendered.
+    function isPresignedUrl(url) {
+      var q = String(url || "").split("#")[0].split("?")[1] || "";
+      if (!q) return false;
+      var keys = q.toLowerCase().split("&").map(function (p) { return p.split("=")[0]; });
+      var markers = [
+        "x-amz-signature", "x-amz-algorithm", "x-amz-credential",
+        "awsaccesskeyid", "signature"
+      ];
+      for (var i = 0; i < markers.length; i++) {
+        if (keys.indexOf(markers[i]) >= 0) return true;
+      }
+      return false;
+    }
+    function classifyGoneUrl(url) {
+      if (isPresignedUrl(url)) return "presigned";
+      var host = "";
+      try { host = new URL(url).hostname.toLowerCase(); } catch (e) {}
+      if (/^storage-[a-z0-9-]+[.]qencode[.]com$/.test(host)) return "temp";
+      return "gone";
+    }
+    function showLinkInvalid(kind) {
+      if (linkInvalid) return;
+      linkInvalid = true;
+      diagnostics = [];
+      var msg = LINK_MESSAGES[kind] || LINK_MESSAGES.gone;
+      showFormatNote({ client_note: msg.title + " " + msg.body });
+    }
     function probeSource(url, baseMsg) {
-      if (!url || url.indexOf("http") !== 0) return;
+      if (!url || url.indexOf("http") !== 0) {
+        reportDiagnostic(baseMsg);
+        return;
+      }
       try {
         fetch(url, { method: "GET", cache: "no-store" }).then(
           function (r) {
-            if (!r.ok) {
-              reportDiagnostic(
-                baseMsg + " | source returned HTTP " + r.status +
-                  (r.status === 403 || r.status === 404
-                    ? " — the link is gone (Qencode temp storage expires ~24h)"
-                    : "")
-              );
+            if (r.status === 401 || r.status === 403 || r.status === 404) {
+              try {
+                console.warn("[qencode-player] " + baseMsg + " | HTTP " + r.status);
+              } catch (e) {}
+              showLinkInvalid(classifyGoneUrl(url));
+              return;
             }
+            reportDiagnostic(r.ok ? baseMsg : baseMsg + " | source returned HTTP " + r.status);
           },
           function () {
             reportDiagnostic(baseMsg + " | source unreachable from the sandbox");
           }
         );
-      } catch (e) {}
+      } catch (e) {
+        reportDiagnostic(baseMsg);
+      }
     }
 
     function watchMediaErrors() {
@@ -499,7 +608,8 @@ _WIDGET_TEMPLATE = """<!doctype html>
         if (suppressedViolations.length) {
           msg += " | muted CSP: " + suppressedViolations.join(", ");
         }
-        reportDiagnostic(msg);
+        // The probe decides: a dead link shows the card, anything else this
+        // diagnostic.
         probeSource(current.indexOf("blob:") === 0 ? SOURCE_URL : current, msg);
       });
       return true;
@@ -545,21 +655,35 @@ _WIDGET_TEMPLATE = """<!doctype html>
     }
     function reportSize() {
       unwedgeHostFrame();
-      // Sum the visible children as well: with `overflow: hidden` a clipped
-      // document can report a scrollHeight no larger than the box it was
-      // already squeezed into, which latches the widget at a short height and
-      // crops the video permanently.
+      // A note-only card must NOT read scrollHeight. The host opens this
+      // iframe at a player height; scrollHeight then equals that viewport,
+      // the report echoes it, and a two-line sentence sits on a black 16:9.
+      var noteOnly = document.body && document.body.classList.contains("note-only");
       var stacked = 0;
-      ["status", "qencode-player", "fallback"].forEach(function (id) {
+      var ids = noteOnly ? ["status"] : ["status", "qencode-player", "fallback"];
+      ids.forEach(function (id) {
         var el = document.getElementById(id);
         if (el && el.style.display !== "none") stacked += el.offsetHeight || 0;
       });
-      var h = Math.max(
-        document.body ? document.body.scrollHeight : 0,
-        document.documentElement ? document.documentElement.scrollHeight : 0,
-        stacked,
-        48
-      );
+      var h;
+      if (noteOnly) {
+        h = Math.max(stacked, 48);
+        if (stacked > 0) {
+          if (document.documentElement) document.documentElement.style.height = h + "px";
+          if (document.body) document.body.style.height = h + "px";
+        }
+      } else {
+        // Sum the visible children as well: with `overflow: hidden` a clipped
+        // document can report a scrollHeight no larger than the box it was
+        // already squeezed into, which latches the widget at a short height and
+        // crops the video permanently.
+        h = Math.max(
+          document.body ? document.body.scrollHeight : 0,
+          document.documentElement ? document.documentElement.scrollHeight : 0,
+          stacked,
+          48
+        );
+      }
       var w = document.documentElement ? document.documentElement.clientWidth : 0;
       // Flat ``{width, height}`` FIRST: that is the shape Claude reads, and
       // wrapping it in ``dimensions`` (a newer spec revision) made the host
@@ -577,9 +701,15 @@ _WIDGET_TEMPLATE = """<!doctype html>
       } catch (e) {}
     }
 
+    // A refusal card may have no `source_url` (empty or non-string input),
+    // only a `client_note`; it still has to reach showFormatNote().
+    function hasPayload(out) {
+      return !!(out && (out.source_url || out.client_note));
+    }
+
     function extractOutput(params) {
       if (!params) return null;
-      if (params.structuredContent && params.structuredContent.source_url) {
+      if (hasPayload(params.structuredContent)) {
         return params.structuredContent;
       }
       if (params.arguments && params.arguments.source_url) {
@@ -591,7 +721,7 @@ _WIDGET_TEMPLATE = """<!doctype html>
           if (c && c.type === "text" && c.text) {
             try {
               var parsed = JSON.parse(c.text);
-              if (parsed && parsed.source_url) return parsed;
+              if (hasPayload(parsed)) return parsed;
             } catch (e) {}
           }
         }
@@ -854,10 +984,46 @@ _WIDGET_TEMPLATE = """<!doctype html>
     // player without a key and burn the one-shot `started` flag before the
     // real result lands. Keep it only as a placeholder and wait for a payload
     // that actually carries the key.
+    function remember(out) {
+      if (!hasPayload(out)) return;
+      if (
+        !pendingOut ||
+        (isToolResult(out) && !isToolResult(pendingOut)) ||
+        (hasKey(out) && !hasKey(pendingOut))
+      ) {
+        pendingOut = out;
+      }
+    }
+
+    // ChatGPT still mounts this iframe when HLS/DASH cannot play here. The
+    // tool returns a result with no license and a client_note; show that
+    // sentence instead of a player or a red "no tool result" bar.
+    function showFormatNote(out) {
+      started = true;
+      if (document.documentElement) document.documentElement.classList.add("note-only");
+      if (document.body) document.body.classList.add("note-only");
+      var player = document.getElementById("qencode-player");
+      if (player) {
+        player.style.display = "none";
+        player.innerHTML = "";
+      }
+      var fallback = document.getElementById("fallback");
+      if (fallback) fallback.style.display = "none";
+      status(String(out.client_note), false);
+      reportSize();
+    }
+
     function start(out) {
       if (started) return;
-      if (out && out.source_url && (!pendingOut || (hasKey(out) && !hasKey(pendingOut)))) {
-        pendingOut = out;
+      remember(out);
+      if (
+        pendingOut &&
+        isToolResult(pendingOut) &&
+        !hasKey(pendingOut) &&
+        pendingOut.client_note
+      ) {
+        showFormatNote(pendingOut);
+        return;
       }
       if (!hasKey(pendingOut)) return;
       if (prefersNestedEmbed(pendingOut)) {
@@ -964,12 +1130,14 @@ def render_player_widget_html() -> str:
         )
         .replace("__WIDGET_VERSION_JSON__", json.dumps(WIDGET_VERSION))
         .replace("__EMBED_URL_JSON__", json.dumps(player_embed_url()))
+        .replace("__LINK_MESSAGES_JSON__", json.dumps(PLAYER_UNAVAILABLE))
     )
 
 
 # Nested embed page: runs on the RS origin with a response CSP that allows
-# ``blob:`` for MSE HLS. The parent ChatGPT widget keeps ``https://*`` and only
-# frames this page (``frameDomains``). Claude stays on the in-widget path.
+# ``blob:`` for MSE HLS. The parent widget no longer frames it (an iframe
+# allowlist aborts OpenAI review). ChatGPT opens this URL outside the sandbox
+# via ``redirect_domains``. Claude stays in-widget.
 _EMBED_TEMPLATE = """<!doctype html>
 <html>
 <head>
@@ -997,6 +1165,51 @@ _EMBED_TEMPLATE = """<!doctype html>
   <script>
   (function () {
     var mounted = false;
+    // The page is public, so the hash and postMessage payloads are untrusted.
+    // Only Qencode-hosted media plays here, the same hosts ``open_player``
+    // accepts (``is_strict_playback_host``); the lists are baked in by
+    // ``render_player_embed_html`` so the two cannot drift.
+    var PLAYBACK_HOSTS = __PLAYBACK_HOSTS_JSON__;
+    var PLAYBACK_HOST_SUFFIXES = __PLAYBACK_HOST_SUFFIXES_JSON__;
+    var PLAYER_ENV = __PLAYER_ENV_JSON__;
+    var MAX_TITLE = 200;
+    var MAX_LICENSE_KEY = 256;
+    function isPlaybackHost(host) {
+      var h = String(host || "").toLowerCase().replace(/\\.$/, "");
+      if (!h || h.indexOf("*") >= 0 || h.indexOf("..") >= 0) return false;
+      if (PLAYBACK_HOSTS.indexOf(h) >= 0) return true;
+      for (var i = 0; i < PLAYBACK_HOST_SUFFIXES.length; i++) {
+        var s = PLAYBACK_HOST_SUFFIXES[i];
+        if (h.length > s.length && h.slice(-s.length) === s) return true;
+      }
+      return false;
+    }
+    function playbackUrl(value) {
+      if (typeof value !== "string" || !value) return null;
+      var u;
+      try { u = new URL(value); } catch (e) { return null; }
+      if (u.protocol !== "https:" || u.username || u.password) return null;
+      return isPlaybackHost(u.hostname) ? value : null;
+    }
+    function cleanPayload(payload) {
+      var source = playbackUrl(payload.source_url);
+      if (!source) return { error: "This player only plays videos hosted on Qencode." };
+      var key = payload.license_key;
+      if (typeof key !== "string" || !key || key.length > MAX_LICENSE_KEY) {
+        return { error: "No Qencode player license key." };
+      }
+      var out = { source_url: source, license_key: key };
+      if (typeof payload.source_type === "string" &&
+          /^[a-z0-9.+-]+\\/[a-z0-9.+-]+$/i.test(payload.source_type)) {
+        out.source_type = payload.source_type;
+      }
+      var poster = playbackUrl(payload.poster_url);
+      if (poster) out.poster_url = poster;
+      if (typeof payload.title === "string" && payload.title) {
+        out.title = payload.title.slice(0, MAX_TITLE);
+      }
+      return { payload: out };
+    }
     function status(msg) {
       var el = document.getElementById("status");
       if (!el) return;
@@ -1034,12 +1247,14 @@ _EMBED_TEMPLATE = """<!doctype html>
         return null;
       }
     }
-    function mount(payload) {
-      if (mounted || !payload || !payload.source_url) return;
-      if (!payload.license_key) {
-        postError("No Qencode player license key.");
+    function mount(raw) {
+      if (mounted || !raw || typeof raw !== "object" || !raw.source_url) return;
+      var checked = cleanPayload(raw);
+      if (checked.error) {
+        postError(checked.error);
         return;
       }
+      var payload = checked.payload;
       if (typeof qPlayer !== "function") {
         postError("Qencode player script failed to load.");
         return;
@@ -1050,7 +1265,8 @@ _EMBED_TEMPLATE = """<!doctype html>
       var params = {
         licenseKey: payload.license_key,
         videoSources: src,
-        env: payload.env || "prod",
+        // Server env only; a caller-supplied ``env`` is ignored.
+        env: PLAYER_ENV,
         size: { fluid: true },
         playback: { autoplay: false, muted: false, controls: true }
       };
@@ -1094,7 +1310,10 @@ _EMBED_TEMPLATE = """<!doctype html>
       })();
     }
     window.addEventListener("message", function (ev) {
-      var d = ev && ev.data;
+      // Init comes only from the widget that framed this page. Opened as a
+      // top-level page, there is no parent and the hash is the only input.
+      if (window.parent === window || !ev || ev.source !== window.parent) return;
+      var d = ev.data;
       if (!d || d.type !== "qencode-embed-init") return;
       mount(d.payload || {});
     });
@@ -1124,21 +1343,21 @@ _EMBED_TEMPLATE = """<!doctype html>
 
 # CSP for the nested embed document. ``blob:`` is required for MSE HLS.
 #
-# Every fetching directive allows ``https:`` because the player bootstrapper
-# pulls its stylesheet and further chunks at runtime from origins we do not
-# enumerate here. Pinning ``style-src`` to ``'unsafe-inline'`` alone silently
-# blocked that stylesheet, collapsing the player to zero height — a black box
-# with no error anywhere. This page is unauthenticated, carries no cookies and
-# renders no untrusted markup, so matching the host's own permissive playback
-# policy costs little.
+# The bootstrapper and its runtime assets are served from Qencode domains. Keep
+# the embed in the same origin policy as the parent widget so a direct request
+# to this public page cannot turn it into an external-media player.
+_PLAYER_EMBED_HTTPS_SOURCES = " ".join(_CSP_QENCODE_HTTPS_DOMAINS)
+_PLAYER_EMBED_CONNECT_SOURCES = " ".join(
+    [*_CSP_QENCODE_HTTPS_DOMAINS, *_PLAYER_ANALYTICS_ORIGINS]
+)
 _PLAYER_EMBED_CSP = (
     "default-src 'none'; "
-    "script-src 'unsafe-inline' 'unsafe-eval' https: blob:; "
-    "style-src 'unsafe-inline' https:; "
-    "img-src https: data: blob:; "
-    "font-src https: data:; "
-    "connect-src https: blob: data:; "
-    "media-src https: blob: data:; "
+    f"script-src 'unsafe-inline' 'unsafe-eval' {_PLAYER_EMBED_HTTPS_SOURCES} blob:; "
+    f"style-src 'unsafe-inline' {_PLAYER_EMBED_HTTPS_SOURCES}; "
+    f"img-src {_PLAYER_EMBED_HTTPS_SOURCES} data: blob:; "
+    f"font-src {_PLAYER_EMBED_HTTPS_SOURCES} data:; "
+    f"connect-src {_PLAYER_EMBED_CONNECT_SOURCES} blob:; "
+    f"media-src {_PLAYER_EMBED_HTTPS_SOURCES} blob:; "
     "worker-src blob: 'self'; "
     "child-src blob:; "
     "frame-ancestors *; "
@@ -1148,8 +1367,18 @@ _PLAYER_EMBED_CSP = (
 
 
 def render_player_embed_html() -> str:
-    """HTML body for ``GET /player-embed.html`` (nested MSE/HLS player)."""
-    return _EMBED_TEMPLATE
+    """HTML body for ``GET /player-embed.html`` (nested MSE/HLS player).
+
+    Bakes in the playback host allowlist and the server's player env so the
+    public page validates its untrusted hash / ``postMessage`` input against
+    the same rules as ``open_player`` (QCD-5453).
+    """
+    suffixes = [origin.removeprefix("https://")[1:] for origin in _MEDIA_STORAGE_CDN_ORIGINS]
+    return (
+        _EMBED_TEMPLATE.replace("__PLAYBACK_HOSTS_JSON__", json.dumps(list(STRICT_PLAYBACK_HOSTS)))
+        .replace("__PLAYBACK_HOST_SUFFIXES_JSON__", json.dumps(suffixes))
+        .replace("__PLAYER_ENV_JSON__", json.dumps(config.QENCODE_PLAYER_ENV or "prod"))
+    )
 
 
 def player_embed_response_headers() -> dict[str, str]:
@@ -1157,6 +1386,7 @@ def player_embed_response_headers() -> dict[str, str]:
     return {
         "Content-Security-Policy": _PLAYER_EMBED_CSP,
         "Cache-Control": "public, max-age=60",
+        "X-Content-Type-Options": "nosniff",
         # Allow framing from ChatGPT / Claude sandboxes; CSP frame-ancestors
         # is the modern signal (do not set X-Frame-Options: DENY).
     }
@@ -1217,10 +1447,9 @@ def widget_csp_meta_supported() -> bool:
 def register_player_widget(mcp: MCPServer) -> None:
     """Register the player widget as an MCP Apps UI resource.
 
-    Registered under the current versioned URI the tool points at, plus every
-    fixed historical URI, plus a ``{version}`` template so SHA-based URIs from
-    prior deploys still resolve to the current HTML (ChatGPT caches the tool's
-    ``resourceUri`` aggressively).
+    Registers the current URI, the unversioned pre-template legacy URI, and a
+    ``{version}`` template so every versioned URI from a prior deploy still
+    resolves to current HTML (ChatGPT caches ``resourceUri`` aggressively).
     """
     _patch_template_function_resource()
     aliases = [

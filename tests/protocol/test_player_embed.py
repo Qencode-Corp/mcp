@@ -36,13 +36,12 @@ async def test_player_embed_csp_allows_the_player_to_fetch_its_own_assets(
     mcp_asgi_app,
     test_config: dict[str, str],
 ) -> None:
-    """Fetching directives must allow ``https:``, not just the inline script.
+    """Fetching directives must allow Qencode player assets, not all HTTPS.
 
-    The bootstrapper pulls a stylesheet and further chunks at runtime. A
-    ``style-src 'unsafe-inline'`` with no origin blocked that stylesheet, so the
-    player collapsed to zero height and the embed showed a black rectangle with
-    no error in any log. Assert per directive rather than substring-matching the
-    whole header, which is what let that pass.
+    The bootstrapper pulls a stylesheet and further chunks at runtime from
+    Qencode domains. A ``style-src 'unsafe-inline'`` with no origin blocked
+    that stylesheet, so the player collapsed to zero height and the embed
+    showed a black rectangle with no error in any log.
     """
     async with make_asgi_http_client(mcp_asgi_app, test_config["resource_url"]) as http:
         response = await http.get(PLAYER_EMBED_PATH)
@@ -53,7 +52,23 @@ async def test_player_embed_csp_allows_the_player_to_fetch_its_own_assets(
         if part.strip()
     }
     for name in ("script-src", "style-src", "img-src", "font-src", "connect-src", "media-src"):
-        assert "https:" in directives[name], f"{name} must allow https: for player assets"
+        assert "https://player-static.qencode.com" in directives[name], (
+            f"{name} must allow the player bootstrapper"
+        )
+        assert "https://player.qencode.com" in directives[name], (
+            f"{name} must allow the player runtime"
+        )
+        assert "https://player-qa.qencode.com" in directives[name], (
+            f"{name} must allow the QA player runtime"
+        )
+        assert "https://*.media-storage.us-west.qencode.com" in directives[name]
+        assert "https://*.media-storage.eu-central.qencode.com" in directives[name]
+        assert "https://*.qencode.com" not in directives[name]
+        assert "https: " not in directives[name], f"{name} must not allow every HTTPS origin"
+    connect = directives["connect-src"]
+    assert "https://analytics.qencode.com" in connect
+    assert "https://analytics-qa.qencode.com" in connect
+    assert "https://analytics-qa.qencode.com" not in directives["script-src"]
     for name in ("connect-src", "media-src", "worker-src"):
         assert "blob:" in directives[name], f"{name} must allow blob: for MSE/HLS"
 
@@ -91,7 +106,14 @@ async def test_widget_resource_ships_csp_meta_on_the_wire(mcp_client) -> None:
     meta = widget.get("_meta") or {}
     chatgpt = meta.get("openai/widgetCSP") or {}
     assert chatgpt.get("resource_domains"), f"openai/widgetCSP missing from {meta}"
-    assert chatgpt.get("frame_domains"), "frame_domains missing — nested HLS embed is blocked"
+    assert "https://*" not in chatgpt["resource_domains"]
+    assert "https://*" not in chatgpt["connect_domains"]
+    assert "https://*.qencode.com" not in chatgpt["resource_domains"]
+    assert "https://*.qencode.com" not in chatgpt["connect_domains"]
+    assert "frame_domains" not in chatgpt, "frame_domains aborts the OpenAI review scan"
+    assert chatgpt.get("redirect_domains"), (
+        "redirect_domains missing — external HLS open is blocked"
+    )
     ui_csp = (meta.get("ui") or {}).get("csp") or {}
     origins = ui_csp.get("resourceDomains") or []
     assert "https://player-static.qencode.com" in origins, (
@@ -119,7 +141,18 @@ async def test_a_stale_widget_uri_still_serves_the_current_html(mcp_client) -> N
     from tests._support.protocol import handshake
 
     await handshake(mcp_client)
+    listed = await mcp_client.request("resources/list", request_id=93)
+    advertised_uris = {
+        content["uri"] for content in single_jsonrpc_message(listed)["result"]["resources"]
+    }
+    # The template serves versioned cache keys, so do not advertise duplicate
+    # copies of the same player metadata for every past widget version.
+    assert "ui://widget/qencode-player-v4.html" not in advertised_uris
+    assert "ui://widget/qencode-player-v10.html" not in advertised_uris
+
     for stale_uri in (
+        "ui://widget/qencode-player-v4.html",
+        "ui://widget/qencode-player-v10.html",
         "ui://widget/qencode-player-v11.html",
         "ui://widget/qencode-player-v12.html",
         "ui://widget/qencode-player-v13.html",

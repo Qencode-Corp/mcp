@@ -10,9 +10,9 @@ Profiles: **QA** (`env.qa`) or **PROD** (`env.prod`). PROD is the primary profil
 
 | Path | In git? | Purpose |
 | --- | --- | --- |
-| `tests/integration/env.qa` | yes | QA endpoints + tenant ids + PEM path |
-| `tests/integration/env.prod` | yes | PROD endpoints + prod test account |
-| `tests/integration/env.{qa,prod}.local` | no | Per-machine overrides (loaded after base) |
+| `tests/integration/env.qa` | yes | QA endpoints + PEM path (no tenant ids) |
+| `tests/integration/env.prod` | yes | PROD endpoints (no tenant ids) |
+| `tests/integration/env.{qa,prod}.local` | no | Per-machine overrides, **tenant ids** (`L3_USER_SUB`, `L3_PROJECT_ID`, `L3_ACCOUNT_ID`) go here or in Jenkins credentials (QCD-5452); loaded after base |
 | `envconf/*.pem` | no | ES256 signing key — never commit |
 | `tests/integration/_seed/resources.json` | yes | Public seed-video URLs for job-creating tests |
 
@@ -20,11 +20,13 @@ Profiles: **QA** (`env.qa`) or **PROD** (`env.prod`). PROD is the primary profil
 
 ```bash
 mkdir -p envconf
-cp /path/to/deployed/mcp_rs_key.pem envconf/mcp_rs_key.pem
+cp /path/to/your/test_rs_key.pem envconf/mcp_rs_key.pem
 chmod 600 envconf/mcp_rs_key.pem
 ```
 
-`env.qa` / `env.prod` point at `envconf/mcp_rs_key.pem` on purpose — same file as the deployed RS unit.
+`env.qa` / `env.prod` point at `envconf/mcp_rs_key.pem`; the key must be one the target portal trusts.
+
+> **Security note.** Never copy `envconf/*.pem` onto shared hosts. `L3_PROFILE` (`prod` by default, or `qa`) picks the target.
 
 To verify tenant ids, decode a portal session JWT:
 

@@ -77,8 +77,20 @@ WRAP_FIELDS: frozenset[str] = frozenset(
         # trusted ``content`` returned by ``fetch_qencode_doc`` so only the
         # untrusted body gets wrapped.
         "result_content",
+        # QCD-5490: free text in a job-status ``warnings[]`` entry.
+        "details",
+        # QCD-5490: ``texts[].meta`` carries Video Intelligence output written by
+        # a model that read the (untrusted) video. Only the free-text members are
+        # wrapped; ``meta.mode`` / ``meta.categories`` etc. stay plain because
+        # callers branch on them. Keys are synthetic ``meta.<name>`` — see
+        # ``_META_TEXT_FIELDS`` and ``_walk``.
+        "meta.description",
+        "meta.result",
     }
 )
+
+# Members of a ``meta`` dict whose values are model/attacker-influenced text.
+_META_TEXT_FIELDS: frozenset[str] = frozenset({"description", "result"})
 
 OPEN_TAG = "<qencode_untrusted>"
 CLOSE_TAG = "</qencode_untrusted>"
@@ -180,8 +192,20 @@ def _walk(obj: Any, *, parent_key: str | None) -> Any:
             return wrap_untrusted(cleaned)
         return cleaned
     if isinstance(obj, dict):
-        return {k: _walk(v, parent_key=k) for k, v in obj.items()}
+        return {k: _walk(v, parent_key=_child_key(parent_key, k)) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         cls = type(obj)
         return cls(_walk(item, parent_key=parent_key) for item in obj)
     return obj
+
+
+def _child_key(parent_key: str | None, key: str) -> str:
+    """Key used to decide wrapping for ``key`` under ``parent_key``.
+
+    Inside a ``meta`` dict the free-text members get a synthetic ``meta.<key>``
+    name so ``description`` / ``result`` are wrapped there without wrapping every
+    ``description`` field the server returns.
+    """
+    if parent_key == "meta" and key in _META_TEXT_FIELDS:
+        return f"meta.{key}"
+    return key

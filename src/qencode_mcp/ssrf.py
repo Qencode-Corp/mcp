@@ -42,10 +42,16 @@ Out of scope (documented limitations):
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import socket
 from urllib.parse import urlsplit
 
 _IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+# Names the URL in a refusal, so the agent sees which argument was rejected.
+SOURCE_URL_LABEL = "source URL"
+RESULT_URL_LABEL = "result URL"
 
 # Schemes that may legitimately appear as source URLs.
 # - http / https get hostname-level checks below.
@@ -174,7 +180,7 @@ def assert_safe_result_url(url: str) -> None:
 
     ip = _try_parse_ip(host)
     if ip is not None:
-        _assert_routable_ip(ip, host=host)
+        _assert_routable_ip(ip, host=host, label=RESULT_URL_LABEL)
 
 
 # Suffix an S3/CDN endpoint URL returned by the portal must end with before the
@@ -274,6 +280,26 @@ def assert_safe_source_url(url: str) -> None:
         _assert_routable_ip(ip, host=host)
 
 
+def assert_public_host(host: str) -> None:
+    """Raise ``ValueError`` if ``host`` is a banned name or non-routable IP literal.
+
+    The host-only half of ``assert_safe_source_url``, for URLs whose scheme the
+    caller has already checked (``rtmp://`` / ``rtmps://`` simulcast targets).
+    Offline: no DNS.
+    """
+    host = (host or "").strip().lower()
+    if not host:
+        raise ValueError("URL has no host.")
+    if host in _BANNED_HOSTNAMES:
+        raise ValueError(
+            f"host {host!r} is an RS-adjacent service (loopback / cloud "
+            f"metadata endpoint); refusing to forward to upstream."
+        )
+    ip = _try_parse_ip(host)
+    if ip is not None:
+        _assert_routable_ip(ip, host=host)
+
+
 def _try_parse_ip(host: str) -> _IPAddress | None:
     """Return an IP address if ``host`` denotes one, else ``None``.
 
@@ -307,7 +333,14 @@ def _try_parse_ip(host: str) -> _IPAddress | None:
     return None
 
 
-def _assert_routable_ip(ip: _IPAddress, *, host: str) -> None:
+def _refusal(label: str) -> str:
+    """Closing clause of an SSRF refusal: what the server declined to do."""
+    if label == RESULT_URL_LABEL:
+        return "the server does not fetch internal addresses"
+    return "refusing to forward to upstream"
+
+
+def _assert_routable_ip(ip: _IPAddress, *, host: str, label: str = SOURCE_URL_LABEL) -> None:
     """Raise ``ValueError`` if ``ip`` is in any non-routable class.
 
     Multiple classes can apply to one address (e.g. ``127.0.0.1`` is
@@ -315,6 +348,7 @@ def _assert_routable_ip(ip: _IPAddress, *, host: str) -> None:
     in the error message so the operator sees exactly which boundary
     fired.
     """
+    ip = _unwrap_embedded_ipv4(ip)
     flags: list[str] = []
     if ip.is_loopback:
         flags.append("loopback")
@@ -340,6 +374,95 @@ def _assert_routable_ip(ip: _IPAddress, *, host: str) -> None:
             break
     if flags:
         raise ValueError(
-            f"source URL host {host!r} is a non-routable IP "
-            f"({', '.join(flags)}); refusing to forward to upstream."
+            f"{label} host {host!r} is a non-routable IP "
+            f"({', '.join(flags)}); {_refusal(label)}."
         )
+
+
+_NAT64_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")  # RFC 6052 well-known NAT64
+_6TO4_PREFIX = ipaddress.IPv6Network("2002::/16")  # RFC 3056 6to4
+
+
+def _unwrap_embedded_ipv4(ip: _IPAddress) -> _IPAddress:
+    """Return the IPv4 address an IPv6 address smuggles, else ``ip`` unchanged.
+
+    ``::ffff:127.0.0.1`` (v4-mapped), ``64:ff9b::7f00:1`` (NAT64) and
+    ``2002:7f00:1::`` (6to4) all reach the IPv4 host on dual-stack / translating
+    networks, so they must be judged by the embedded v4 address.
+    """
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        if ip in _NAT64_PREFIX:
+            return ipaddress.IPv4Address(int(ip) & 0xFFFF_FFFF)
+        if ip in _6TO4_PREFIX:
+            return ipaddress.IPv4Address((int(ip) >> 80) & 0xFFFF_FFFF)
+    return ip
+
+
+def _is_local_address(ip: _IPAddress) -> bool:
+    """True if ``ip`` is assigned to one of this host's own interfaces.
+
+    Binding succeeds only for addresses the machine owns, so this catches the
+    server's own *public* IP, which is neither loopback nor private yet reaches
+    local services (nginx, internal vhosts) with a trusted source address.
+    """
+    family = socket.AF_INET if isinstance(ip, ipaddress.IPv4Address) else socket.AF_INET6
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.bind((str(ip), 0))
+    except OSError:
+        return False
+    return True
+
+
+def _assert_not_local(ip: _IPAddress, *, host: str, label: str = SOURCE_URL_LABEL) -> None:
+    if _is_local_address(_unwrap_embedded_ipv4(ip)):
+        raise ValueError(
+            f"{label} host {host!r} is an address of this server itself "
+            f"(non-routable for fetching); {_refusal(label)}."
+        )
+
+
+async def resolve_public_ips(
+    host: str, port: int, *, label: str = SOURCE_URL_LABEL
+) -> list[str]:
+    """Resolve ``host`` and return its addresses, all verified publicly routable.
+
+    Raises ``ValueError`` if the name does not resolve or if *any* resolved
+    address is non-routable (loopback, private, link-local incl. cloud
+    metadata, CGNAT, multicast, reserved, ULA, v4-mapped equivalents). One bad
+    record rejects the host: an attacker DNS answers with a mix of public and
+    internal addresses and hopes the client picks the internal one.
+
+    The caller must connect to the returned addresses (not re-resolve the name)
+    so DNS cannot change between this check and the connection (rebinding).
+
+    ``label`` names the URL in the error (``source URL`` / ``result URL``).
+    """
+    candidate = host.strip().strip("[]").lower()
+    literal = _try_parse_ip(candidate)
+    if literal is not None:
+        _assert_routable_ip(literal, host=host, label=label)
+        _assert_not_local(literal, host=host, label=label)
+        return [str(literal)]
+
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(
+            candidate, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+        )
+    except socket.gaierror:
+        raise ValueError(f"host {host!r} could not be resolved.") from None
+
+    addresses: list[str] = []
+    for _family, _type, _proto, _canon, sockaddr in infos:
+        addr = str(sockaddr[0]).split("%", 1)[0]  # drop IPv6 zone id
+        ip = ipaddress.ip_address(addr)
+        _assert_routable_ip(ip, host=f"{host} -> {addr}", label=label)
+        _assert_not_local(ip, host=f"{host} -> {addr}", label=label)
+        if addr not in addresses:
+            addresses.append(addr)
+    if not addresses:
+        raise ValueError(f"host {host!r} resolved to no addresses.")
+    return addresses

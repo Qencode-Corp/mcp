@@ -13,14 +13,18 @@ deviation notes). It:
 2. Owns a module-level :class:`~.emitter.UsageEmitter` singleton, started and
    flushed by a Starlette lifespan we splice onto the app.
 
-Hard requirement (spec): the wrapper must never change tool behavior, add
-latency to the response path, or raise. It measures in a ``try/finally``,
-re-raises the original exception, and hands a fully-built event to the
-fire-and-forget emitter. Everything analytics-related is wrapped so a bug
-here can never surface to the caller.
+Hard requirement (spec): recording must never change a tool result, add
+latency to the response path, or raise. The wrapper measures in a
+``try/finally``, re-raises the original exception, and hands a fully-built
+event to the fire-and-forget emitter. Everything analytics-related is wrapped
+so a bug here can never surface to the caller.
 
-When ``config.usage_tracking_active`` is False the wrapper degrades to a
-straight pass-through to the original handler.
+The same wrapper is the single gate for an idle grant (``reauth_required``).
+An idle grant returns the fixed text as a normal tool result, not a tool error.
+That refusal is deliberate: it runs before the tool body whether or not
+tracking is on. Analytics itself stays a pass-through.
+
+When ``config.usage_tracking_active`` is False the wrapper does not emit.
 """
 
 from __future__ import annotations
@@ -28,19 +32,33 @@ from __future__ import annotations
 import contextlib
 import inspect
 import json
+import logging
 import time
+import traceback
 from typing import TYPE_CHECKING, Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver.exceptions import ToolError as SdkToolError
 from mcp.server.mcpserver.exceptions import UnexpectedToolError
 
+from ..auth import idle_grant_result
 from ..config import config
+from ..errors import (
+    AuthContextError,
+    BridgeError,
+    LivestreamError,
+    QencodeAPIError,
+    ScopeError,
+    StorageError,
+    ToolFailure,
+)
 from ..secrets_filter import redact_known_secrets
 from .descriptors import extract_descriptors, hash_arguments
 from .emitter import UsageEmitter
 from .events import UsageEvent, classify_exception, hash_user_sub
 from .payloads import format_error_message, serialize_args_json, serialize_result_json
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
@@ -129,17 +147,22 @@ def build_call_tool_wrapper(mcp_instance: MCPServer, original_call_tool):  # noq
     """
     from ..server.request_context import bind_request_context, reset_request_context
 
-    async def call_tool_with_usage(
-        name: str, arguments: dict[str, Any], context: Any = None
-    ):
+    async def call_tool_with_usage(name: str, arguments: dict[str, Any], context: Any = None):
         token = bind_request_context(context)
         try:
             if not config.usage_tracking_active:
+                notice = idle_grant_result()
+                if notice is not None:
+                    return notice
                 return await _invoke_original(original_call_tool, name, arguments, context)
             started = time.perf_counter()
             exc: BaseException | None = None
             result: Any = None
             try:
+                notice = idle_grant_result()
+                if notice is not None:
+                    result = notice
+                    return result
                 result = await _invoke_original(original_call_tool, name, arguments, context)
                 return result
             except BaseException as e:  # noqa: BLE001 - recorded then re-raised
@@ -173,13 +196,58 @@ async def _invoke_original(original_call_tool, name: str, arguments: dict[str, A
         return await original_call_tool(name, arguments)
     except UnexpectedToolError as exc:
         # mcp 2.x hides the original message for anything that is not
-        # ToolError. Our tools still raise ValueError / QencodeAPIError as
-        # expected failures — restore the v1 isError text for the client.
+        # ToolError. Restore the text only for the allow-list of failures whose
+        # message we wrote (QCD-5490); everything else keeps the SDK's generic
+        # "Error executing tool <name>" and is logged with a traceback.
         cause = exc.__cause__
         if cause is None:
             raise
-        wrapped = SdkToolError(f"Error executing tool {name}: {cause}")
-        raise wrapped from cause
+        if _is_expected_tool_error(cause):
+            logger.warning(
+                "tool %s failed: %s: %s",
+                name,
+                type(cause).__name__,
+                redact_known_secrets(str(cause)),
+            )
+            wrapped = SdkToolError(f"Error executing tool {name}: {cause}")
+            raise wrapped from cause
+        logger.error(
+            "tool %s crashed with an unexpected %s (traceback follows)\n%s",
+            name,
+            type(cause).__name__,
+            redact_known_secrets(
+                "".join(traceback.format_exception(type(cause), cause, cause.__traceback__))
+            ),
+        )
+        raise
+
+
+# Exceptions whose message is written by us (or by a validated boundary) and may
+# be shown to the model. Anything outside this tuple is replaced by the generic
+# SDK message. Keep in sync with ``errors.py``; do not add a bare ``RuntimeError``
+# or ``Exception`` here.
+_EXPECTED_TOOL_ERRORS: tuple[type[BaseException], ...] = (
+    ValueError,  # includes errors.ValidationError and pydantic ValidationError
+    QencodeAPIError,
+    ScopeError,
+    AuthContextError,
+    StorageError,
+    LivestreamError,
+    BridgeError,
+    ToolFailure,
+)
+# ValueError subclasses whose message can echo raw bytes or a response body.
+_UNEXPECTED_VALUE_ERRORS: tuple[type[BaseException], ...] = (
+    json.JSONDecodeError,
+    UnicodeError,
+)
+
+
+def _is_expected_tool_error(exc: BaseException) -> bool:
+    """True when ``str(exc)`` is safe to hand to the model."""
+    if isinstance(exc, _UNEXPECTED_VALUE_ERRORS):
+        return False
+    return isinstance(exc, _EXPECTED_TOOL_ERRORS)
 
 
 def _install_lifespan(mcp_instance: MCPServer) -> None:
@@ -233,6 +301,8 @@ def _build_event(
     duration_ms: int,
 ) -> UsageEvent:
     outcome, category, qencode_error, error_detail = classify_exception(exc)
+    if exc is None:
+        error_detail = _returned_error_detail(result)
     _, project_id, sub = _identity()
     kind = _tool_kind(mcp_instance, name)
     desc = extract_descriptors(name, arguments)
@@ -274,6 +344,30 @@ def _build_event(
         result_json=serialize_result_json(result) if exc is None else "",
         error_message=format_error_message(exc),
     )
+
+
+def _returned_error_detail(result: Any) -> str:
+    """Label for an agent mistake returned as a normal result, else ``""``.
+
+    Recoverable mistakes (unknown bucket, bad URL, source 4xx, ...) come back
+    as ``{"error": "..."}`` or ``{status, error}`` with ``outcome = ok``, so
+    the error rate stays honest. This label keeps them countable: the
+    result's ``status`` when it names the case (``source_unavailable``,
+    ``invalid_source``, ...), else ``returned_error``. Never raises.
+    """
+    try:
+        structured = _structured_from_result(result)
+    except Exception:
+        return ""
+    if not isinstance(structured, dict):
+        return ""
+    error = structured.get("error")
+    if not isinstance(error, str) or not error.strip():
+        return ""
+    status = structured.get("status")
+    if isinstance(status, str) and status and status != "uploaded":
+        return status
+    return "returned_error"
 
 
 def _arg_task_token(arguments: dict[str, Any]) -> str:

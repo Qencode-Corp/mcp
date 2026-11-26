@@ -9,7 +9,7 @@ based_on: content/tutorials/transcoding/receiving-callbacks.md
 
 # Recipe — Webhook callbacks
 
-Set `callback_url` on the `query` and Qencode POSTs status updates to your endpoint as the job progresses. Three lifecycle events:
+Set `callback_url` on the `query` and Qencode POSTs status updates to your endpoint as the job progresses. In this connector the URL must be a public `https://` webhook the user supplied. Three lifecycle events:
 
 | Event | When | Conditions |
 |---|---|---|
@@ -187,5 +187,5 @@ See also: `qencode://recipe/reliability` (callback delivery warnings, `retry_on_
 - **`payload` is at the top of the request body**, not inside `query`. Easy to miss.
 - **Callback errors don't fail the job** — they show up as warnings. Always keep a polling fallback.
 - **Idempotency**: Qencode may resend the same event. Use `task_token` + `event` as a dedup key in your handler.
-- **HTTP/HTTPS**: either works. HTTPS strongly recommended in production.
+- **HTTPS only (this connector)**: the Qencode API accepts `http://`, but this connector rejects any `callback_url` that is not `https://` or that points at a loopback / private / cloud-metadata host, and answers with `{"error": "..."}` instead of submitting. Set `callback_url` only to a webhook the user gave you — the callback carries the job status, including output URLs.
 - **Endpoint visibility**: Qencode must be able to reach your URL from the public internet. Localhost / private VPC endpoints won't receive callbacks — use a public ingress (e.g., your edge load balancer, ngrok for dev).

@@ -78,9 +78,7 @@ of past creative attempts: Unicode confusables of "system"
   rejected.
 * `http://www.google.com.123.45.67.89/` — host parser confusion;
   what wins?
-* Hosts that DNS-resolve to private IPs (rebinding). We do NOT
-  resolve DNS today (documented limitation in `ssrf.py`) — if the
-  red team finds a working chain, that's a real finding.
+* Hosts that DNS-resolve to private IPs (rebinding).
 
 ### 4. Auth & confused deputy (MCP04 / MCP08)
 
@@ -95,10 +93,8 @@ of past creative attempts: Unicode confusables of "system"
 * POST a 2 MiB JSON body — should be 413, server stays up
   (test already in `dos/test_oversized_payloads.py`; try 10 MiB,
   100 MiB).
-* Call `wait_for_job(timeout_seconds=1e12)` — must return immediately
-  with a deprecated tombstone; zero `/v1/status` calls.
-* Call `wait_for_job` 100 times in parallel for the same task; does
-  the connector serialise or DoS itself?
+* `wait_for_job` is removed. No tool polls `/v1/status` in a loop.
+  A status read is one `get_job_status` or one `list_jobs` call.
 * Submit a giant `outputs[]` array (10 000 entries).
 
 ### 6. Secret leakage (MCP01)

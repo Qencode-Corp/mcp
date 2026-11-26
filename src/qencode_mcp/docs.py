@@ -66,7 +66,7 @@ def _build_entries() -> dict[str, DocEntry]:
     entries: dict[str, DocEntry] = {}
 
     # Top-level reference docs
-    for name in ("best-practices", "storage", "gotchas", "error-codes"):
+    for name in ("best-practices", "storage", "livestream", "gotchas", "error-codes", "player"):
         p = _DOCS_DIR / f"{name}.md"
         if not p.is_file():
             continue
@@ -141,6 +141,7 @@ def _build_tags(slug: str, title: str, summary: str, body: str) -> tuple[str, ..
         "search", "m4a", "duration", "upscale", "ai-upscale", "ai_upscale", "ai-upscaling",
         "super-resolution", "html", "overlay", "waveform", "smart_crop", "smart-crop",
         "lcevc", "forensic", "doverunner", "repack", "remux", "transmux",
+        "livestream", "rtmp", "obs", "simulcast", "dvr", "playback",
     ):
         if kw in body.lower() or kw in title.lower():
             bag.add(kw)

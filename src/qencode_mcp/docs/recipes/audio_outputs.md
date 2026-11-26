@@ -157,7 +157,7 @@ FLAC is lossless, so the audio codec cannot be changed (omit `audio_codec`). `au
 
 ## Other storage backends
 
-See **`qencode://docs/storage`** for AWS S3, Cloudflare R2, Backblaze B2, Azure Blob, FTP/SFTP destination variants and the per-provider compatibility matrix.
+This connector writes outputs only to Qencode Media Storage (or 24-hour temp storage). AWS, R2, B2, Azure, FTP/SFTP and presigned destinations are rejected — see **`qencode://docs/storage`**.
 
 ## Schema pointers
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from qencode_mcp.server.widgets import (
@@ -22,13 +24,21 @@ pytestmark = pytest.mark.unit
 @pytest.mark.parametrize(
     "host",
     [
-        "qencode.com",
         "cdn.qencode.com",
         "storage-nyc3.qencode.com",
+        "storage.qencode.com",
+        "stream.qencode.com",
         "player-static.qencode.com",
-        "bucket.s3.qencode.com",
-        "d123.cloudfront.net",
+        "player.qencode.com",
+        "player-qa.qencode.com",
+        "us-west.s3.qencode.com",
+        "eu-central.s3.qencode.com",
+        "us-west.s3-qa.qencode.com",
+        "eu-central.s3-qa.qencode.com",
         "CDN.QENCODE.COM",  # case-insensitive
+        "my-videos.media-storage.us-west.qencode.com",
+        "b.media-storage.eu-central.qencode.com",
+        "a.b.media-storage.us-west.qencode.com",
     ],
 )
 def test_qencode_hosts_are_allowed(host: str) -> None:
@@ -40,8 +50,16 @@ def test_qencode_hosts_are_allowed(host: str) -> None:
     [
         "repo.jellyfin.org",
         "example.com",
+        "analytics.qencode.com",
+        "analytics-qa.qencode.com",
         "qencode.com.evil.com",  # suffix spoof must not match
         "notqencode.com",
+        "bucket.s3.qencode.com",
+        "media-storage.us-west.qencode.com",  # apex, no bucket label
+        "notmedia-storage.us-west.qencode.com",
+        "my-videos.media-storage.ap-southeast.qencode.com",
+        "my-videos.media-storage.us-west.qencode.com.evil.com",
+        "d123.cloudfront.net",
         "cloudfront.net.evil.com",
         "",
         None,
@@ -65,17 +83,53 @@ def test_widget_version_is_a_hand_bumped_constant() -> None:
     assert not hasattr(w, "MCP_BUILD")
 
 
-def test_widget_meta_keeps_https_star_and_adds_frame_domains() -> None:
-    """ChatGPT must keep ``https://*``; nested HLS embed needs frameDomains."""
+def test_widget_meta_allows_media_storage_cdn_and_omits_frame_allowlists() -> None:
+    """Media Storage CDN is a host wildcard. Iframe allowlists stay omitted."""
     meta = build_widget_meta(embed_origin="https://mcp-qa.example.com")
     chatgpt = meta["openai/widgetCSP"]
-    assert chatgpt["connect_domains"] == ["https://*"]
-    assert chatgpt["resource_domains"] == ["https://*"]
-    assert chatgpt["frame_domains"] == ["https://mcp-qa.example.com"]
+    assert chatgpt["connect_domains"] == [
+        "https://player-static.qencode.com",
+        "https://player.qencode.com",
+        "https://player-qa.qencode.com",
+        "https://cdn.qencode.com",
+        "https://storage.qencode.com",
+        "https://storage-nyc3.qencode.com",
+        "https://stream.qencode.com",
+        "https://us-west.s3.qencode.com",
+        "https://eu-central.s3.qencode.com",
+        "https://us-west.s3-qa.qencode.com",
+        "https://eu-central.s3-qa.qencode.com",
+        "https://*.media-storage.us-west.qencode.com",
+        "https://*.media-storage.eu-central.qencode.com",
+    ]
+    assert chatgpt["resource_domains"] == [
+        "https://player-static.qencode.com",
+        "https://player.qencode.com",
+        "https://player-qa.qencode.com",
+        "https://cdn.qencode.com",
+        "https://storage.qencode.com",
+        "https://storage-nyc3.qencode.com",
+        "https://stream.qencode.com",
+        "https://us-west.s3.qencode.com",
+        "https://eu-central.s3.qencode.com",
+        "https://us-west.s3-qa.qencode.com",
+        "https://eu-central.s3-qa.qencode.com",
+        "https://*.media-storage.us-west.qencode.com",
+        "https://*.media-storage.eu-central.qencode.com",
+    ]
+    assert "frame_domains" not in chatgpt
     assert chatgpt["redirect_domains"] == ["https://mcp-qa.example.com"]
     ui_csp = meta["ui"]["csp"]
     assert "https://player-static.qencode.com" in ui_csp["resourceDomains"]
-    assert ui_csp["frameDomains"] == ["https://mcp-qa.example.com"]
+    assert "https://player-qa.qencode.com" in ui_csp["resourceDomains"]
+    assert "https://player-qa.qencode.com" in ui_csp["connectDomains"]
+    assert "https://analytics-qa.qencode.com" in ui_csp["connectDomains"]
+    assert "https://analytics.qencode.com" in ui_csp["connectDomains"]
+    assert "https://analytics-qa.qencode.com" not in ui_csp["resourceDomains"]
+    assert "https://analytics-qa.qencode.com" not in chatgpt["connect_domains"]
+    assert "https://analytics.qencode.com" not in chatgpt["connect_domains"]
+    assert "https://*.qencode.com" not in chatgpt["connect_domains"]
+    assert "frameDomains" not in ui_csp
 
 
 def test_chatgpt_csp_arrays_reject_scheme_sources() -> None:
@@ -99,12 +153,18 @@ def test_widget_html_bakes_embed_url_and_version() -> None:
     html = render_player_widget_html()
     assert WIDGET_VERSION in html
     assert player_embed_url() in html
+    assert (
+        'async src="https://player-static.qencode.com/release/qencode-bootstrapper.min.js"'
+        in html
+    )
     assert "mountNestedEmbed" in html
     assert "prefersNestedEmbed" in html
     assert "prefer_nested_embed" in html
     assert "encodeEmbedPayload" in html
     assert "qencode-embed-mounted" in html
     assert "showNestedFallback" in html
+    assert "showFormatNote" in html
+    assert 'indexOf("connect-src")' in html
     assert "Open HLS player" in html
     assert 'id="fallback"' in html
 
@@ -162,16 +222,34 @@ def test_size_is_reported_in_the_flat_shape_hosts_actually_read() -> None:
     assert report.index("{ width: w, height: h }") < report.index("dimensions:")
 
 
+def test_note_only_card_reports_the_status_line_not_the_iframe() -> None:
+    """A two-line refusal must not keep the host's default player height.
+
+    ``document.scrollHeight`` equals the iframe viewport once the host has
+    opened it at 16:9. Echoing that back leaves the sentence on a black
+    player-sized canvas.
+    """
+    html = render_player_widget_html()
+    assert "note-only" in html
+    report = html.split("function reportSize()", 1)[1].split("\n    }", 1)[0]
+    note_branch, video_branch = report.split("if (noteOnly)", 1)[1].split("else {", 1)
+    assert "scrollHeight" not in note_branch
+    assert "scrollHeight" in video_branch
+    show = html.split("function showFormatNote", 1)[1].split("function start", 1)[0]
+    assert 'classList.add("note-only")' in show
+
+
 def test_media_error_probes_whether_the_source_is_still_there() -> None:
     """An expired link and a bad codec both read as "source not supported".
 
     Outputs with no destination sit in a 24-hour temp bucket, so a dead URL is
-    the likelier cause and the widget must report the HTTP status.
+    the likelier cause. 401/403/404 shows the QCD-4775 card; any other bad
+    status still reports the HTTP code in the diagnostic.
     """
     html = render_player_widget_html()
     assert "probeSource" in html
     assert "source returned HTTP " in html
-    assert "temp storage expires" in html
+    assert "r.status === 401 || r.status === 403 || r.status === 404" in html
 
 
 def test_status_bar_does_not_overlay_or_shrink_the_video() -> None:
@@ -250,8 +328,7 @@ def test_widget_boot_line_is_visible_without_javascript() -> None:
 def test_widget_meta_sets_openai_widget_domain_but_not_ui_domain() -> None:
     """ChatGPT scopes the sandbox origin from ``openai/widgetDomain``.
 
-    Without it the host applies no widget CSP at all (so ``frame_domains`` —
-    the nested HLS embed — never takes effect). ``ui.domain`` must stay absent:
+    Without it the host applies no widget CSP at all. ``ui.domain`` must stay absent:
     Claude derives that value and rejects a server-supplied one.
     """
     meta = build_widget_meta(embed_origin="https://mcp-qa.example.com")
@@ -370,4 +447,119 @@ def test_embed_html_and_csp_allow_blob_media() -> None:
     headers = player_embed_response_headers()
     csp = headers["Content-Security-Policy"]
     assert "media-src" in csp and "blob:" in csp
+    assert "media-src https://player-static.qencode.com https://player.qencode.com" in csp
+    assert "https://*.qencode.com" not in csp
+    assert "media-src https: " not in csp
     assert "frame-ancestors *" in csp
+    assert headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    ("url", "kind"),
+    [
+        ("https://us-west.s3.qencode.com/b/a.mp4?X-Amz-Signature=x", "presigned"),
+        ("https://storage-nyc3.qencode.com/tok/a.mp4", "temp"),
+        ("https://storage.qencode.com/tok/a.mp4", "gone"),
+        ("https://cdn.qencode.com/a.mp4", "gone"),
+    ],
+)
+def test_classify_unavailable_playback(url: str, kind: str) -> None:
+    from qencode_mcp.server.tools import classify_unavailable_playback
+
+    assert classify_unavailable_playback(url) == kind
+
+
+def test_widget_turns_a_dead_link_into_the_note_card() -> None:
+    """QCD-4775: the widget's own probe shows the card, not the red bar."""
+    from qencode_mcp.server.widgets import PLAYER_UNAVAILABLE, player_unavailable_note
+
+    html = render_player_widget_html()
+    assert "__LINK_MESSAGES_JSON__" not in html
+    for kind, msg in PLAYER_UNAVAILABLE.items():
+        assert json.dumps(msg["title"]) in html
+        assert player_unavailable_note(kind).startswith(msg["title"])
+    assert "showLinkInvalid(classifyGoneUrl(url))" in html
+    assert "the link is gone" not in html
+    assert player_unavailable_note("nonsense") == player_unavailable_note("gone")
+
+
+def test_embed_validates_input_against_the_open_player_allowlist() -> None:
+    """QCD-5453: the public embed checks its untrusted hash / postMessage input.
+
+    The host lists are baked in from the same constants ``open_player`` uses,
+    so a host the tool accepts can never be refused by the embed (or vice
+    versa). A caller-supplied ``env`` is ignored in favour of the server's.
+    """
+
+    from qencode_mcp.config import config
+    from qencode_mcp.server.widgets import STRICT_PLAYBACK_HOSTS
+
+    html = render_player_embed_html()
+    assert "__PLAYBACK_HOSTS_JSON__" not in html
+    assert f"var PLAYBACK_HOSTS = {json.dumps(list(STRICT_PLAYBACK_HOSTS))};" in html
+    assert '".media-storage.us-west.qencode.com"' in html
+    assert '".media-storage.eu-central.qencode.com"' in html
+    assert f"var PLAYER_ENV = {json.dumps(config.QENCODE_PLAYER_ENV or 'prod')};" in html
+    assert "env: PLAYER_ENV" in html
+    assert "payload.env" not in html
+    assert "cleanPayload(raw)" in html
+    assert 'u.protocol !== "https:"' in html
+    assert "MAX_TITLE = 200" in html
+    # Init messages are accepted only from the widget that framed the page.
+    assert "ev.source !== window.parent" in html
+
+
+@pytest.mark.asyncio
+async def test_open_player_non_https_source_returns_note() -> None:
+    from qencode_mcp.server.tool_output_schemas import TOOL_OUTPUT_SCHEMAS
+    from qencode_mcp.server.tools import open_player
+    from tests._support.output_validation import assert_result_matches_output_schema
+    from tests._support.tool_context import tool_auth_context
+
+    async with tool_auth_context():
+        result = await open_player("0123456789abcdef0123456789abcdef")
+    assert result["license_key"] is None
+    assert result["prefer_nested_embed"] is False
+    assert "https://" in result["client_note"]
+    assert_result_matches_output_schema(
+        result, TOOL_OUTPUT_SCHEMAS["open_player"], label="open_player"
+    )
+
+
+@pytest.mark.asyncio
+async def test_open_player_bad_poster_is_dropped_and_video_plays() -> None:
+    from qencode_mcp.server.tools import open_player
+    from tests._support.tool_context import tool_auth_context
+
+    source = "https://mcp-test-bucket.media-storage.eu-central.qencode.com/flower.mp4"
+    async with tool_auth_context():
+        result = await open_player(source, poster_url="http://example.com/poster.jpg")
+    assert result.get("client_note") in (None, ""), result
+    assert result["source_url"] == source
+    assert result["poster_url"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["", "   ", None])
+async def test_open_player_empty_source_returns_note(source) -> None:
+    """No usable source still gives a card with the reason, not an MCP error."""
+    from qencode_mcp.server.tools import open_player
+    from tests._support.tool_context import tool_auth_context
+
+    async with tool_auth_context():
+        result = await open_player(source)
+    assert result["license_key"] is None
+    assert "non-empty https://" in result["client_note"]
+
+
+def test_player_widget_shows_note_without_source_url() -> None:
+    """An empty-source refusal has no ``source_url``; the widget must still
+    accept it so ``showFormatNote`` renders the reason (QCD-5238)."""
+    html = render_player_widget_html()
+    gate = html.split("function hasPayload", 1)[1].split("}", 1)[0]
+    assert "out.client_note" in gate
+    extract = html.split("function extractOutput", 1)[1].split("function ", 1)[0]
+    assert "hasPayload(params.structuredContent)" in extract
+    remember = html.split("function remember", 1)[1].split("function ", 1)[0]
+    assert "hasPayload(out)" in remember
+    assert "!out.source_url" not in remember

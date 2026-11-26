@@ -52,8 +52,22 @@ _ALWAYS_REDACT_KEYS: frozenset[str] = frozenset(
         "session_token",
         "authorization",
         "api_key",
+        # Live streaming (QCD-4904). The OBS key is returned to the user by
+        # get_live_stream_key; it must not land in ClickHouse. The simulcast
+        # key is a tool argument and is never part of the portal response.
+        "stream_key",
+        "simulcast_stream_key",
+        # DoveRunner forensic watermark credentials (QCD-5490, recipes drm_*).
+        "doverunner_access_key",
+        "doverunner_wm_key",
     }
 )
+
+# Format-entry nodes whose ``key`` is the content-encryption key (QCD-5490).
+# ``iv`` and ``key_id`` are deliberately kept: the KID is published in the
+# manifest and the IV travels in the clear, and both help debug a failed job.
+# URLs, ids and ``user_sub`` are kept on purpose for the same reason.
+_DRM_KEY_PARENTS: frozenset[str] = frozenset({"encryption", "cenc_drm", "fps_drm", "drm"})
 
 
 def serialize_args_json(arguments: dict[str, Any] | None) -> str:
@@ -166,7 +180,7 @@ def _is_credential_field(name: str, keys_lower: set[str], parent_key: str) -> bo
     # ``destination.key`` is an AWS access key. Storage-tool ``key`` is an
     # object path — keep it unless this dict also carries ``secret``.
     return folded == "key" and (
-        parent_key.casefold() == "destination" or "secret" in keys_lower
+        parent_key.casefold() in _DRM_KEY_PARENTS | {"destination"} or "secret" in keys_lower
     )
 
 

@@ -17,13 +17,28 @@
 // =============================================================================
 
 // Reused Jenkins credentials (already wired for the scheduled pipelines):
-//  * L3_PEM_CREDENTIAL_ID         — "Secret file" ES256 PEM trusted by the PROD portal.
+//  * L3_PEM_CREDENTIAL_ID         — "Secret file" ES256 PEM for the L3 target portal.
 //  * ANTHROPIC_TOKEN_CREDENTIAL_ID — "Secret text" headless CLAUDE_CODE_OAUTH_TOKEN.
-def L3_PEM_CREDENTIAL_ID          = 'qencode-mcp-prod-rs-pem'
-def ANTHROPIC_TOKEN_CREDENTIAL_ID = 'claude-code-oauth-token'
+def L3_PEM_CREDENTIAL_ID          = '<l3-prod-rs-pem>'
+// Prod test-tenant identifiers are not committed in env.prod;
+// create these as "Secret text" credentials (the shell env wins over env files).
+def L3_USER_SUB_CREDENTIAL_ID     = '<l3-prod-user-sub>'
+def L3_PROJECT_ID_CREDENTIAL_ID   = '<l3-prod-project-id>'
+// CI-only ES256 key, accepted for the test tenant only, plus the QA tenant's
+// identifiers (not committed in env.qa either).
+def L3_CI_PEM_CREDENTIAL_ID         = '<l3-ci-rs-pem>'
+def L3_QA_USER_SUB_CREDENTIAL_ID    = '<l3-qa-user-sub>'
+def L3_QA_PROJECT_ID_CREDENTIAL_ID  = '<l3-qa-project-id>'
+def ANTHROPIC_TOKEN_CREDENTIAL_ID = '<claude-code-oauth-token>'
 def CLAUDE_CLI_VERSION            = '2.1.162'
 // Replace with your own Slack channel + workspace (see slackSend teamDomain below).
 def SLACK_CHANNEL                 = '#your-ci-channel'
+
+// Credentialed stages run only for allow-listed branches.
+// Keep this rule in sync with the pipeline's branch policy.
+boolean credentialedBranchAllowed(String branch) {
+    return branch == 'main' || branch ==~ /rc-.+/
+}
 
 pipeline {
     agent any
@@ -55,6 +70,16 @@ pipeline {
             name: 'RUN_INTEGRATION',
             defaultValue: false,
             description: 'L3 integration suite against live PROD. Needs the ES256 PEM credential.'
+        )
+        booleanParam(
+            name: 'USE_CI_RS_KEY',
+            defaultValue: false,
+            description: 'L3 signs with the separate CI key instead of the production key. The CI key is accepted only for the test tenant. Pick the target with L3_PROFILE.'
+        )
+        choice(
+            name: 'L3_PROFILE',
+            choices: ['prod', 'qa'],
+            description: 'L3 target. prod = env.prod + prod test tenant (nightly prod check). qa = env.qa + QA test tenant; needs USE_CI_RS_KEY (the production key is not trusted on QA).'
         )
         booleanParam(
             name: 'INTEGRATION_CREATE_JOBS',
@@ -108,6 +133,21 @@ pipeline {
 
     stages {
 
+        // Fail before checkout/any credential binding when a credentialed
+        // stage is requested for a branch that is not allow-listed.
+        stage('Branch gate (credentials)') {
+            steps {
+                script {
+                    boolean needsCredentials = params.RUN_INTEGRATION ||
+                        params.RUN_LLM_EVAL_WEEKLY || params.RUN_LLM_EVAL_PRERELEASE
+                    if (needsCredentials && !credentialedBranchAllowed(params.BRANCH)) {
+                        error("Branch '${params.BRANCH}' is not allow-listed for credentialed stages " +
+                              "(main or rc-*). Use BRANCH=main or rc-*, or untick the credentialed options.")
+                    }
+                }
+            }
+        }
+
         stage('Checkout from GIT') {
             steps {
                 checkout([
@@ -115,7 +155,7 @@ pipeline {
                     branches: [[name: "*/${params.BRANCH}"]],
                     userRemoteConfigs: [[
                         url: 'git@github.com:<org>/<repo>.git',
-                        credentialsId: 'qencode-mcp'
+                        credentialsId: '<git-checkout-credential>'
                     ]]
                 ])
             }
@@ -157,7 +197,7 @@ pipeline {
                         set -eu
                         mkdir -p "${REPORTS_DIR}" evals/results
                         ${PYTHON} -m venv "${VENV}"
-                        "${VENV}/bin/pip" install --upgrade pip
+                        "${VENV}/bin/pip" install --upgrade pip setuptools
                         "${VENV}/bin/pip" install -e ".[${extras}]"
                     """
                 }
@@ -176,6 +216,19 @@ pipeline {
                     export NO_NETWORK=1
                     "${VENV}/bin/python" -m pytest -q \
                         --junitxml="${REPORTS_DIR}/manual-offline.xml"
+                '''
+            }
+        }
+
+        // ---- Dependency audit ---------------------------------------------
+        // pip-audit over the installed tree; fails on any advisory not listed
+        // in scripts/pip-audit-allowlist.txt. Needs network (PyPI/OSV).
+        stage('Dependency audit (pip-audit)') {
+            when { expression { params.RUN_OFFLINE_TESTS } }
+            steps {
+                sh '''
+                    set -eu
+                    "${VENV}/bin/python" scripts/pip_audit.py
                 '''
             }
         }
@@ -250,18 +303,38 @@ PY
             }
         }
 
-        // ---- OPTION 3: L3 integration against PROD ------------------------
-        // Stage PEM, source env.prod, enable L3, run marker-selected suite.
+        // ---- OPTION 3: L3 integration (PROD by default) --------------------
+        // Stage PEM, source env.<L3_PROFILE>, enable L3, run marker-selected suite.
         stage('L3 integration (PROD)') {
             when { expression { params.RUN_INTEGRATION } }
             steps {
-                withCredentials([file(credentialsId: L3_PEM_CREDENTIAL_ID, variable: 'PEM_SRC')]) {
+                script {
+                    // The production key is trusted only by the prod portal.
+                    if (params.L3_PROFILE == 'qa' && !params.USE_CI_RS_KEY) {
+                        error('L3_PROFILE=qa needs USE_CI_RS_KEY=true: the QA portal does not trust the production key.')
+                    }
+                }
+                // USE_CI_RS_KEY picks the signing key, L3_PROFILE picks the
+                // portal and its test tenant.
+                withCredentials([
+                    file(credentialsId: (params.USE_CI_RS_KEY ? L3_CI_PEM_CREDENTIAL_ID : L3_PEM_CREDENTIAL_ID), variable: 'PEM_SRC'),
+                    string(credentialsId: (params.L3_PROFILE == 'qa' ? L3_QA_USER_SUB_CREDENTIAL_ID : L3_USER_SUB_CREDENTIAL_ID), variable: 'L3_USER_SUB'),
+                    string(credentialsId: (params.L3_PROFILE == 'qa' ? L3_QA_PROJECT_ID_CREDENTIAL_ID : L3_PROJECT_ID_CREDENTIAL_ID), variable: 'L3_PROJECT_ID'),
+                ]) {
                     sh '''
                         set -eu
                         mkdir -p "$(dirname "${PEM_PATH}")"
                         cp "${PEM_SRC}" "${PEM_PATH}"
                         chmod 600 "${PEM_PATH}"
-                        set -a; . tests/integration/env.prod; set +a
+                        # Remove the key as soon as pytest exits (not only in post).
+                        trap 'rm -f "${PEM_PATH}"' EXIT
+                        if [ "${L3_PROFILE:-prod}" = "qa" ]; then
+                            L3_ENV_FILE=tests/integration/env.qa
+                        else
+                            L3_ENV_FILE=tests/integration/env.prod
+                        fi
+                        echo "L3 env profile: ${L3_ENV_FILE}"
+                        set -a; . "${L3_ENV_FILE}"; set +a
                         export L3_INTEGRATION=1
                         "${VENV}/bin/python" -m pytest -m "${INT_MARKER}" \
                             --junitxml="${REPORTS_DIR}/manual-l3.xml"
@@ -325,7 +398,7 @@ PY
                 channel: SLACK_CHANNEL,
                 color: 'danger',
                 message: ":red_circle: qencode-mcp MANUAL run FAILED — offline=${params.RUN_OFFLINE_TESTS} smoke=${params.RUN_SMOKE} integration=${params.RUN_INTEGRATION} eval_weekly=${params.RUN_LLM_EVAL_WEEKLY} eval_prerelease=${params.RUN_LLM_EVAL_PRERELEASE}.\n${env.JOB_NAME} #${env.BUILD_NUMBER}\n${env.BUILD_URL}",
-                tokenCredentialId: 'slack_deployment_updates',
+                tokenCredentialId: '<slack-token-credential>',
                 teamDomain: '<your-slack-workspace>'
             )
         }
@@ -334,7 +407,7 @@ PY
                 channel: SLACK_CHANNEL,
                 color: 'warning',
                 message: "qencode-mcp MANUAL run UNSTABLE — offline=${params.RUN_OFFLINE_TESTS} smoke=${params.RUN_SMOKE} integration=${params.RUN_INTEGRATION} eval_weekly=${params.RUN_LLM_EVAL_WEEKLY} eval_prerelease=${params.RUN_LLM_EVAL_PRERELEASE}.\n${env.JOB_NAME} #${env.BUILD_NUMBER}\n${env.BUILD_URL}\n*Job artifacts:* ${env.BUILD_URL}artifact/",
-                tokenCredentialId: 'slack_deployment_updates',
+                tokenCredentialId: '<slack-token-credential>',
                 teamDomain: '<your-slack-workspace>'
             )
         }
@@ -343,7 +416,7 @@ PY
                 channel: SLACK_CHANNEL,
                 color: 'good',
                 message: "qencode-mcp MANUAL run SUCCESS — offline=${params.RUN_OFFLINE_TESTS} smoke=${params.RUN_SMOKE} integration=${params.RUN_INTEGRATION} eval_weekly=${params.RUN_LLM_EVAL_WEEKLY} eval_prerelease=${params.RUN_LLM_EVAL_PRERELEASE}.\n${env.JOB_NAME} #${env.BUILD_NUMBER}\n${env.BUILD_URL}\n*Job artifacts:* ${env.BUILD_URL}artifact/",
-                tokenCredentialId: 'slack_deployment_updates',
+                tokenCredentialId: '<slack-token-credential>',
                 teamDomain: '<your-slack-workspace>'
            )
         }

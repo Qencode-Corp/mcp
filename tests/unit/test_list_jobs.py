@@ -16,6 +16,17 @@ def test_normalize_task_tokens_dedupes_and_strips() -> None:
     assert _normalize_task_tokens([" a ", "a", "b"]) == ["a", "b"]
 
 
+@pytest.mark.asyncio
+async def test_list_jobs_empty_tokens_returns_card() -> None:
+    """An empty batch is a card with a note, not a failed tool call."""
+    async with tool_auth_context():
+        result = await list_jobs([])
+    assert result["jobs"] == []
+    assert result["job_count"] == 0
+    assert result["error_count"] == 0
+    assert "task_tokens" in result["client_note"]
+
+
 def test_normalize_task_tokens_rejects_empty_and_oversize() -> None:
     with pytest.raises(ValueError, match="required"):
         _normalize_task_tokens([])

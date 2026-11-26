@@ -12,7 +12,6 @@ from qencode_mcp.server import (
     search_qencode_docs,
     start_encode2_raw,
     transcode_video,
-    wait_for_job,
 )
 from tests._support.tool_context import tool_auth_context
 from tests.unit._fakes.factories import make_transcode_query
@@ -42,11 +41,6 @@ async def _job_status(fake: FakeQencode) -> dict[str, Any]:
         return await get_job_status(token)
 
 
-async def _wait(fake: FakeQencode) -> dict[str, Any]:
-    async with tool_auth_context():
-        return await wait_for_job("fake-task-token", timeout_seconds=60, poll_interval=1)
-
-
 async def _search(fake: FakeQencode) -> dict[str, Any]:
     async with tool_auth_context(scopes=["transcoding:read"]):
         return await search_qencode_docs("hls", limit=3)
@@ -70,7 +64,6 @@ TOOL_RUNNERS: dict[str, ToolRunner] = {
     "transcode_video": _transcode,
     "start_encode2_raw": _start_raw,
     "get_job_status": _job_status,
-    "wait_for_job": _wait,
     "search_qencode_docs": _search,
     "fetch_qencode_doc": _fetch,
     "fetch_job_result": _fetch_result,

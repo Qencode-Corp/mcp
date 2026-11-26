@@ -14,7 +14,7 @@ Produces a single master HLS playlist with multiple bitrate variants. For ABR, a
 
 - `source` — public URL of the input video.
 - `streams` — list of resolution rungs. Defaults below.
-- `destination` — **optional**. If omitted, the output lands in Qencode's 24-hour temp storage — tell the user (files are deleted ~24h after the job completes; temp storage is ephemeral, don't rely on it for anything you need to keep). Set a destination if you need to keep the result — HLS produces many files you usually want in your own bucket. **Never fabricate a destination** — if you have no real bucket, either omit it (temp storage) or ask the user for one. When set, the `url` must be a **folder** prefix **without a trailing `/`** (see below).
+- `destination` — **optional**. If omitted, the output lands in Qencode's 24-hour temp storage — tell the user (files are deleted ~24h after the job completes; temp storage is ephemeral, don't rely on it for anything you need to keep). Set a destination if you need to keep the result — HLS produces many files you usually want in a Qencode Media Storage bucket (the only destination this connector accepts). **Never fabricate a destination** — if you have no real bucket, either omit it (temp storage) or ask the user which Media Storage bucket to use. When set, the `url` must be a **folder** prefix **without a trailing `/`** (see below).
 
 ## Default ladder
 
@@ -130,7 +130,7 @@ The download URLs for the master playlist and segments come back in the `/v1/sta
 
 ## Other storage backends
 
-For AWS S3, Cloudflare R2, Backblaze B2, Azure Blob, FTP/SFTP, fan-out, or CDN cache headers, see **`qencode://docs/storage`**. That doc has the per-provider compatibility matrix and ready-to-paste destination snippets. The HLS recipe needs `url` to point at a **folder** prefix (a filename won't do) — but **without a trailing `/`**: the API rejects a `destination.url` ending in `/` at submit (opaque `error 19`; portal message *"Field destination URL: must not end with a slash '/'"*). Use `.../hls`, not `.../hls/`. That constraint is also covered in `qencode://docs/storage` and `qencode://docs/gotchas` §6a.
+This connector writes outputs only to Qencode Media Storage (or 24-hour temp storage); AWS, R2, B2, Azure, FTP/SFTP and presigned destinations are rejected. For fan-out across Media Storage locations or CDN cache headers, see **`qencode://docs/storage`**. The HLS recipe needs `url` to point at a **folder** prefix (a filename won't do) — but **without a trailing `/`**: the API rejects a `destination.url` ending in `/` at submit (opaque `error 19`; portal message *"Field destination URL: must not end with a slash '/'"*). Use `.../hls`, not `.../hls/`. That constraint is also covered in `qencode://docs/storage` and `qencode://docs/gotchas` §6a.
 
 ## Frame rate / keyframe alignment
 

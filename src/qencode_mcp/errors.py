@@ -5,11 +5,13 @@ Source: https://docs.qencode.com/api-reference/transcoding/#error-codes
 
 from __future__ import annotations
 
+from typing import Any
+
 ERROR_MESSAGES: dict[int, str] = {
     0: "Operation completed successfully",
     1: "Internal server error. Contact support@qencode.com.",
     2: "API key did not pass validation.",
-    3: "API key not found. Set QENCODE_API_KEY to a valid key from https://portal.qencode.com/project/my_projects.",
+    3: "API key not found. Contact support@qencode.com.",
     4: "Token did not pass validation.",
     5: "Token not found. The session token may have expired.",
     6: "Service is suspended. Resolve billing issues at https://portal.qencode.com.",
@@ -77,8 +79,68 @@ class AuthContextError(RuntimeError):
     """The authenticated user context was missing or lacked required claims."""
 
 
+class ReauthRequiredError(RuntimeError):
+    """Fixed text for an access token whose grant has been idle for 30 days.
+
+    The portal still issued the token so the client does not drop the connector.
+    The tool call returns this text as a normal result, before portal derive or
+    the tool body. Do not reword it per call.
+    """
+
+    text = (
+        "This Qencode connector has been idle for 30 days and the user must "
+        "sign in again. Do not retry until they do."
+    )
+
+    def __init__(self) -> None:
+        super().__init__(self.text)
+
+
 class BridgeError(RuntimeError):
-    """The portal derive exchange failed (HTTP error or transport timeout)."""
+    """The portal derive exchange failed (HTTP error or transport timeout).
+
+    ``str(exc)`` is the short, client-safe label that may reach the LLM: no
+    portal URL, no response body, no operational hint (QCD-5490). Those live in
+    ``detail`` and are logged server-side by ``bridge.py`` only.
+    """
+
+    def __init__(self, message: str, *, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+class ToolFailure(RuntimeError):
+    """A handled tool failure whose message is static and safe to show the model.
+
+    Use it for ``raise``s whose text is built only from constants, an HTTP
+    status code or an exception *type name*. Anything else must stay a plain
+    exception so ``usage/instrument.py`` replaces it with a generic message
+    (QCD-5490). Do not put URLs, upstream bodies or user input in the message.
+    """
+
+
+class LivestreamError(RuntimeError):
+    """A live-streaming portal op (``derive_livestream_access``) returned a non-200.
+
+    Same role as :class:`StorageError`: a handled tool failure, not a crash.
+    ``extra`` keeps portal fields the agent must see, notably ``live_projects``
+    on ``409 live_project_ambiguous`` and ``stream_status`` on ``stream_active``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "",
+        status: int = 0,
+        detail: str = "",
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.detail = detail
+        self.extra = extra or {}
 
 
 class StorageError(RuntimeError):

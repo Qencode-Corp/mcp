@@ -135,6 +135,8 @@ async def test_read_timeout_becomes_non_empty_bridge_error() -> None:
 
     message = str(exc.value)
     assert message, "BridgeError message must be non-empty"
-    assert portal in message
     assert "ReadTimeout" in message
-    assert re.search(r"after \d+\.\d+s", message)
+    # QCD-5490: the client-facing text carries no URL; it lives on ``detail``.
+    assert portal not in message
+    assert portal in exc.value.detail
+    assert re.search(r"after \d+\.\d+s", exc.value.detail)

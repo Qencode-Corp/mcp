@@ -17,6 +17,7 @@ def _make_access_token(
     scopes: list[str] | None = None,
     sub: str = "test-user",
     project_id: str = "test-project",
+    reauth_required: bool = False,
 ) -> AccessTokenWithClaims:
     scope_list = scopes or ["transcoding:read", "transcoding:write"]
     return AccessTokenWithClaims(
@@ -28,6 +29,7 @@ def _make_access_token(
         sub=sub,
         qencode_project_id=project_id,
         qencode_account_id="test-account",
+        reauth_required=reauth_required,
     )
 
 
@@ -36,9 +38,12 @@ async def tool_auth_context(
     *,
     scopes: list[str] | None = None,
     sub: str = "test-user",
+    reauth_required: bool = False,
 ) -> AsyncIterator[AccessTokenWithClaims]:
     """Set auth context and clear portal session cache for one tool invocation."""
-    user = AuthenticatedUser(_make_access_token(scopes=scopes, sub=sub))
+    user = AuthenticatedUser(
+        _make_access_token(scopes=scopes, sub=sub, reauth_required=reauth_required)
+    )
     token = auth_context_var.set(user)
     bridge._session_cache.clear()
     try:

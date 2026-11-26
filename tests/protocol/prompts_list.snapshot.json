@@ -215,7 +215,7 @@
   },
   {
     "name": "enable_callbacks",
-    "description": "Add webhook callbacks to a transcoding job so your server is notified on queue / save / error events.",
+    "description": "Add an https:// webhook callback to a transcoding job so your server is notified on queue / save / error events.",
     "arguments": [
       {
         "name": "callback_url",
